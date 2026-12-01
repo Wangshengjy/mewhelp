@@ -27,6 +27,8 @@
     .job-state { font-size: 12px; color: #7787ab; max-width: 100%; white-space: pre-wrap; }
     .empty { padding: 18px 16px; color: #8b98ba; font-size: 13px; }
     .delta-up { color: #1d7a3c; } .delta-down { color: #a33; }
+    .calib-ok { color: #1d7a3c; font-weight: 600; }
+    .calib-warn { color: #9a6d00; background: #fff6d6; border: 1px solid #e8d48b; border-radius: 8px; padding: 2px 10px; }
     #toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #2c3860; color: #fff; padding: 10px 18px; border-radius: 10px; font-size: 13px; opacity: 0; transition: opacity .25s; pointer-events: none; }
     #toast.show { opacity: 1; }
   </style>
@@ -61,6 +63,10 @@
       <div id="trend"><div class="empty">加载中…</div></div>
     </section>
     <section class="panel">
+      <h2>置信度闸校准（校准推荐 vs 当前在用）</h2>
+      <div id="calibration"><div class="empty">加载中…</div></div>
+    </section>
+    <section class="panel">
       <h2>报表作业（白名单重跑）</h2>
       <div class="jobs" id="jobs">
         <button data-job="flywheel_pipeline">跑飞轮流水线</button>
@@ -78,6 +84,7 @@
       setTimeout(() => el.classList.remove("show"), 2400);
     }
     function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+    const fmt3 = (x) => Number(x).toFixed(3);
 
     async function loadOverview() {
       const resp = await fetch("/api/observability/overview");
@@ -87,6 +94,7 @@
       renderRefusals(d.refusal_stats);
       renderCost(d.cost_report);
       renderTrend();
+      renderCalibration();
     }
 
     function renderGaps(block) {
@@ -131,13 +139,47 @@
         if (runs.length < 2) { host.innerHTML = '<div class="empty">不足两轮,先跑评估流水线</div>'; return; }
         const rows = runs.map((r) => {
           const m = r.metrics || {};
-          return `<tr><td>轮 ${r.id}</td><td class="num">${m.recall_at_5 ?? "—"}</td><td class="num">${m.mrr_at_5 ?? "—"}</td><td class="num">${m.faithfulness ?? "沿用上轮"}</td><td class="num">${m.refusal_rate ?? "—"}</td></tr>`;
+          return `<tr><td>轮 ${r.id}</td><td class="num">${m.recall_at_5 ?? "—"}</td><td class="num">${m.mrr_at_5 ?? "—"}</td><td class="num">${m.faithfulness ?? "未测"}</td><td class="num">${m.refusal_rate ?? "—"}</td></tr>`;
         }).join("");
         const t = d.trend?.deltas || {};
         const fmt = (x) => x === null || x === undefined ? "—" : x;
+        const fmtF = (x) => x === null || x === undefined ? "未测" : x;
         host.innerHTML = `<table><thead><tr><th>轮次</th><th class="num">Recall@5</th><th class="num">MRR@5</th><th class="num">Faithfulness</th><th class="num">拒答率</th></tr></thead><tbody>${rows}</tbody></table>
-          <div style="padding:10px 16px;font-size:12px;color:#7787ab;">趋势：Recall ${fmt(t.recall_at_5?.first)}→${fmt(t.recall_at_5?.second)} · MRR ${fmt(t.mrr_at_5?.first)}→${fmt(t.mrr_at_5?.second)} · 拒答率 ${fmt(t.refusal_rate?.first)}→${fmt(t.refusal_rate?.second)}</div>`;
+          <div style="padding:10px 16px;font-size:12px;color:#7787ab;">趋势：Recall ${fmt(t.recall_at_5?.first)}→${fmt(t.recall_at_5?.second)} · MRR ${fmt(t.mrr_at_5?.first)}→${fmt(t.mrr_at_5?.second)} · Faithfulness ${fmtF(t.faithfulness?.first)}→${fmtF(t.faithfulness?.second)} · 拒答率 ${fmt(t.refusal_rate?.first)}→${fmt(t.refusal_rate?.second)}</div>`;
       } catch { host.innerHTML = '<div class="empty">趋势产物读取失败</div>'; }
+    }
+
+    async function renderCalibration() {
+      const host = document.getElementById("calibration");
+      try {
+        const resp = await fetch("/api/observability/jobs-data/confidence_calibration");
+        if (!resp.ok) { host.innerHTML = '<div class="empty">暂无校准产物 · 点下方「重跑阈值校准」生成</div>'; return; }
+        const d = await resp.json();
+        const rec = d.recommended_threshold;
+        if (rec === undefined || rec === null) { host.innerHTML = '<div class="empty">校准产物缺 recommended_threshold 字段</div>'; return; }
+        // 在用阈值：最近一轮评估落表的 refusal_threshold(= 当轮 settings.evidence_confidence_threshold)
+        let inUse = null;
+        try {
+          const trend = await fetch("/api/observability/jobs-data/eval_trend").then((r) => (r.ok ? r.json() : null));
+          const runs = (trend && trend.runs) || [];
+          for (let i = runs.length - 1; i >= 0; i--) {
+            const t = runs[i] && runs[i].metrics && runs[i].metrics.refusal_threshold;
+            if (t !== undefined && t !== null) { inUse = t; break; }
+          }
+        } catch { /* 趋势产物缺失:在用阈值按未知处理 */ }
+        if (inUse === null) {
+          host.innerHTML = `<table><thead><tr><th>在用阈值</th><th class="num">校准推荐阈值</th><th>状态</th></tr></thead><tbody>
+            <tr><td class="num">—</td><td class="num">${fmt3(rec)}</td>
+            <td><span class="calib-warn">在用阈值未知 · 先跑一轮评估落表再比对</span></td></tr></tbody></table>`;
+          return;
+        }
+        const aligned = Math.abs(Number(inUse) - Number(rec)) < 5e-4;
+        const tip = aligned ? '<span class="calib-ok">已对齐</span>'
+          : `<span class="calib-warn">校准推荐 ${fmt3(rec)}，当前在用 ${fmt3(inUse)}，建议回填</span>`;
+        host.innerHTML = `<table><thead><tr><th>在用阈值</th><th class="num">校准推荐阈值</th><th>状态</th></tr></thead><tbody>
+          <tr><td class="num">${fmt3(inUse)}</td><td class="num">${fmt3(rec)}</td><td>${tip}</td></tr></tbody></table>
+          <div style="padding:10px 16px;font-size:12px;color:#7787ab;">口径：在用 = 最近一轮评估的 refusal_threshold（settings.evidence_confidence_threshold）；推荐 = calibrate_confidence 产物的 recommended_threshold。回填 EVIDENCE_CONFIDENCE_THRESHOLD 后重启生效。</div>`;
+      } catch { host.innerHTML = '<div class="empty">校准产物读取失败</div>'; }
     }
 
     let pollTimer = null;

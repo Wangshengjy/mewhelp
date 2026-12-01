@@ -116,6 +116,10 @@ docker compose -f docker-compose.langfuse.yml up -d
 .\.venv\Scripts\python.exe -m scripts.judge_check          # 编造台账裁判一致性重放
 .\.venv\Scripts\python.exe -m scripts.e2e_ch11             # 全链路串联两条样例
 .\.venv\Scripts\python.exe -m scripts.flywheel_pipeline    # 飞轮标准化查重批处理
+
+# 结构化售后提取（ch01）：服务运行时调用 POST /api/after-sales/extract（见 /docs），
+# 标注样例逐条评估（真实上游）：
+.\.venv\Scripts\python.exe tests\eval\run_after_sales_eval.py
 ```
 
 ## 清理

@@ -80,3 +80,29 @@ def test_cost_artifact_endpoint_404_then_ok(client, monkeypatch, tmp_path):
     assert body["grand_total"]["total_tokens"] == 10
     assert test_client.get("/api/observability/jobs-data/eval_trend").status_code == 404
     assert test_client.get("/api/observability/jobs-data/../secret").status_code in (404, 400)
+
+
+def test_observability_page_renders_calibration_section(client):
+    """ch09 · 校准报告回填提示:观测页渲染「置信度闸校准」小节(推荐阈值 vs 在用阈值)。
+
+    数据只走现有产物 API(jobs-data/confidence_calibration + jobs-data/eval_trend),后端零改动。
+    """
+    test_client, _ = client
+    html = test_client.get("/observability").text
+    assert "置信度闸校准" in html                                   # 小节标题
+    assert 'id="calibration"' in html                               # 渲染宿主
+    assert "renderCalibration" in html                              # 渲染函数
+    assert "jobs-data/confidence_calibration" in html               # 推荐阈值数据源
+    assert "refusal_threshold" in html                              # 在用阈值取自最近一轮评估落表值
+    assert "建议回填" in html                                       # 不一致 → 黄色回填提示
+    assert "已对齐" in html                                         # 一致 → 绿色
+
+
+def test_observability_page_marks_untested_faithfulness(client):
+    """ch09 · --with-faithfulness 配套:趋势页忠实度缺测如实标「未测」,不编造数字。"""
+    test_client, _ = client
+    html = test_client.get("/observability").text
+    assert 'm.faithfulness ?? "未测"' in html                       # 行级缺测标注(替换旧「沿用上轮」)
+    assert "沿用上轮" not in html                                   # None 不再说成沿用上轮
+    assert "fmtF" in html                                           # 趋势行忠实度缺测同口径标「未测」
+    assert "Faithfulness ${fmtF(t.faithfulness?.first)}" in html    # 趋势摘要含忠实度前后值

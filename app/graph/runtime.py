@@ -428,6 +428,7 @@ def _graph_input(conversation_id: str, message: str, *, summary: str = "", summa
         "intent_confidence": 0.0,
         "order_id": "",
         "order_data": {},
+        "order_evidence": "",
         "steps": 0,
         "tokens_used": 0,
         # ch09 闸与飞轮字段每轮清零:置信度/拒答来源/召回快照不复用上一轮

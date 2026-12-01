@@ -107,13 +107,14 @@ def test_prepare_turn_raises_for_missing_conversation(session_factory, settings)
 
 
 def test_graph_input_zeroes_ch06_fields():
-    """resolved_query/intent_confidence/order_id/order_data 不跨轮复用,
+    """resolved_query/intent_confidence/order_id/order_data/order_evidence 不跨轮复用,
     防上一轮的改写与订单语境漏进这一轮。"""
     inp = runtime._graph_input("c-1", "订单 1001 到哪了")
     assert inp["resolved_query"] == ""
     assert inp["intent_confidence"] == 0.0
     assert inp["order_id"] == ""
     assert inp["order_data"] == {}
+    assert inp["order_evidence"] == ""
     assert inp["query"] == "订单 1001 到哪了"
     assert inp["steps"] == 0 and inp["tokens_used"] == 0
 
@@ -227,6 +228,52 @@ def test_real_graph_refund_flow_interrupts_then_resumes(session_factory, setting
     assert resumed["state"]["order_id"] == orders[0]["order_id"]
     assert resumed["state"]["order_data"]["order_id"] == orders[0]["order_id"]
     assert resumed["state"]["messages"][-1].content == "已进入退款确认环节,请在前端表单确认。"
+
+
+def test_real_graph_after_sales_without_order_id_no_interrupt_and_cites(monkeypatch, session_factory, settings):
+    """真图端到端(售后·无单号):不 interrupt → retrieve_policy 强制检索 → 答复带编号引用。
+
+    实战演练:售后与退款退货同走 refund_flow,但售后政策题大多不需要订单——
+    fetch_order 旁路标记「未取证（无单号）」,retrieve_policy 照常出证据。
+    """
+    from app.graph import nodes
+
+    async def fake_expand(query, settings=None, chat_model_factory=None):
+        return ["维修政策", "质量问题时限", "售后流程"]
+
+    def fake_search(session_factory, settings, q, **kwargs):
+        return [{
+            "id": "kb-fix-1", "question": "质量问题售后政策",
+            "answer": "质量问题 30 天内可申请维修或换新",
+            "section_path": "售后/维修", "rerank_score": 0.92,
+        }]
+
+    monkeypatch.setattr(nodes, "query_expander", fake_expand)
+    monkeypatch.setattr(nodes.kb_retrieval, "search_knowledge", fake_search)
+    script = [AIMessage("质量问题 30 天内可申请维修或换新[1]。")]
+
+    async def _scenario():
+        await runtime.init_graph(
+            session_factory=session_factory,
+            settings=settings,
+            checkpointer=InMemorySaver(),
+            chat_model_factory=_fake_factory("售后", script),
+        )
+        try:
+            return await runtime.run_turn(None, "商品坏了能维修吗")
+        finally:
+            await runtime.close_graph()
+
+    result = asyncio.run(_scenario())
+    assert result["interrupt"] is None, "售后无单号不应 interrupt 弹选单卡"
+    state = result["state"]
+    assert state["route"] == "refund_flow"  # 售后 → refund_flow(替代原 business)
+    assert state["order_id"] == ""
+    assert state["order_data"] == {}
+    assert state["order_evidence"] == "未取证（无单号）"
+    assert state["trace"]["fetch_order"]["interrupted"] is False
+    assert state["citations"] and state["citations"][0]["n"] == 1  # 走了 retrieve_policy 且带引用
+    assert state["messages"][-1].content == "质量问题 30 天内可申请维修或换新[1]。"
 
 
 def test_stream_turn_maps_events(monkeypatch):

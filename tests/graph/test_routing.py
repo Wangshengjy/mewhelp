@@ -25,7 +25,7 @@ def test_intent_to_route_covers_eight_to_five():
         "退款退货": "refund_flow",
         "物流": "business",
         "订单": "business",
-        "售后": "business",
+        "售后": "refund_flow",  # 售后与退款退货同走确定性子流程(强制检索政策,防政策题幻觉)
         "投诉": "complaint",
         "闲聊": "fallback_script",
         "其他": "business",

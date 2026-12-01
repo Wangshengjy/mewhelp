@@ -127,6 +127,51 @@ def test_fetch_order_interrupts_with_user_orders(monkeypatch, graph_deps):
     assert out["order_data"]["order_id"] == "1001"
 
 
+def test_fetch_order_refund_without_order_id_still_interrupts(monkeypatch, graph_deps):
+    """真退款诉求缺单号的行为不变:仍 interrupt 弹选单卡(旁路只给售后)。"""
+
+    def fake_interrupt(value):
+        assert value["type"] == "select_order"
+        return "2002"
+
+    monkeypatch.setattr(nodes, "interrupt", fake_interrupt)
+    state = {"resolved_query": "我要退款", "intent": "退款退货", "user_id": "user-ch06"}
+    out = asyncio.run(nodes.fetch_order(state, cfg(graph_deps)))
+    assert out["order_id"] == "2002"
+    assert out["order_data"]["order_id"] == "2002"
+    assert out["trace"]["fetch_order"]["interrupted"] is True
+
+
+def test_fetch_order_after_sales_without_order_id_skips_interrupt(monkeypatch, graph_deps):
+    """售后无单号:不弹 interrupt,标记「未取证（无单号）」传给后续节点。"""
+
+    def _must_not_interrupt(value):
+        raise AssertionError("售后政策题无单号不应弹选单 interrupt")
+
+    monkeypatch.setattr(nodes, "interrupt", _must_not_interrupt)
+    state = {"resolved_query": "商品坏了怎么维修", "intent": "售后", "user_id": "user-ch06"}
+    out = asyncio.run(nodes.fetch_order(state, cfg(graph_deps)))
+    assert out["order_id"] == ""
+    assert out["order_data"] == {}
+    assert out["order_evidence"] == "未取证（无单号）"
+    assert out["trace"]["fetch_order"]["interrupted"] is False
+
+
+def test_fetch_order_after_sales_with_order_id_fetches_snapshot(monkeypatch, graph_deps):
+    """售后带单号:正常取证不 interrupt,快照写进 State,无未取证标记。"""
+
+    def _must_not_interrupt(value):
+        raise AssertionError("上下文有单号不应 interrupt")
+
+    monkeypatch.setattr(nodes, "interrupt", _must_not_interrupt)
+    state = {"resolved_query": "订单1001坏了能保修吗", "intent": "售后"}
+    out = asyncio.run(nodes.fetch_order(state, cfg(graph_deps)))
+    assert out["order_id"] == "1001"
+    assert out["order_data"]["order_id"] == "1001"
+    assert out["order_evidence"] == ""
+    assert out["trace"]["fetch_order"]["interrupted"] is False
+
+
 # ── retrieve_policy ──────────────────────────────────────────────────────────
 
 

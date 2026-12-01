@@ -6,6 +6,7 @@ RERANK_TOP_K=5 → 滑窗 5650、层 1 预算 3954、层 2 预算 1695。
 """
 
 import dataclasses
+import logging
 
 from app.core import budget
 from app.settings import Settings
@@ -72,3 +73,38 @@ def test_describe_renders_one_line():
     assert "层1预算=3954" in line
     assert "层2预算=1695" in line
     assert "healthy=True" in line
+
+
+# ── ch07 启动自检:lifespan 消费 compute() 的 healthy(app/main.py)────────────
+
+def test_lifespan_budget_unhealthy_alerts_error(test_app, monkeypatch, caplog):
+    """启动自检:预算不健康时 lifespan 应 logger.error(describe()) 报警,日志可 grep healthy=False。"""
+    from fastapi.testclient import TestClient
+
+    unhealthy = budget.compute(dataclasses.replace(_demo(), max_output_tokens=17000))
+    assert not unhealthy.healthy
+    monkeypatch.setattr(budget, "compute", lambda settings=None: unhealthy)
+    with caplog.at_level(logging.ERROR):
+        with TestClient(test_app):
+            pass
+    alerts = [r for r in caplog.records
+              if r.levelno == logging.ERROR and "healthy=False" in r.getMessage()]
+    assert alerts, "lifespan 应对 unhealthy 预算打 error 级报警(describe 全文)"
+    assert alerts[0].name == "app.main"
+
+
+def test_lifespan_budget_healthy_only_debug(test_app, monkeypatch, caplog):
+    """启动自检:健康预算只打 debug 留痕,不产生 error 噪音。"""
+    from fastapi.testclient import TestClient
+
+    healthy = budget.compute(_demo())
+    assert healthy.healthy
+    monkeypatch.setattr(budget, "compute", lambda settings=None: healthy)
+    with caplog.at_level(logging.DEBUG):
+        with TestClient(test_app):
+            pass
+    assert not [r for r in caplog.records
+                if r.levelno == logging.ERROR and "healthy=" in r.getMessage()]
+    debugs = [r for r in caplog.records
+              if r.levelno == logging.DEBUG and "healthy=True" in r.getMessage()]
+    assert debugs, "健康预算应有 debug 级留痕(不报警)"

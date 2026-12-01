@@ -31,6 +31,7 @@ class ConversationState(TypedDict, total=False):
     intent_confidence: float  # ch06 意图置信度(0~1;低置信落池在 forced_rag 前)
     order_id: str  # ch06 退款路命中的订单号(interrupt 选单后回填)
     order_data: dict[str, Any]  # ch06 订单快照(build_order 同源)
+    order_evidence: str  # ch06 订单取证标记:「未取证（无单号）」= 售后无单号旁路;正常取证为空串
     route: str  # knowledge | refund_flow | business | complaint | fallback_script
     evidence: str  # 知识路编号证据文本(拼进 system)
     evidence_strong: bool  # 生成前证据闸信号(置信度闸+自评闸双闸结论)

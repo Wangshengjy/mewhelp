@@ -7,15 +7,16 @@ from langchain_core.messages import AIMessage
 
 from app.graph.deps import GraphDeps
 
-# 八类意图 → 五出口(ch06):商品咨询走知识路(先检索再生成);退款退货进
-# 人工接管前的自动链(抓订单 → 检索退款政策 → 带证据判定);物流/订单/售后
-# 交给主力 Agent(自调业务工具);投诉走确定性话术;闲聊/其他走脚本兜底。
+# 八类意图 → 五出口(ch06):商品咨询走知识路(先检索再生成);退款退货/售后
+# 进人工接管前的自动链(抓订单 → 检索退款政策 → 带证据判定;售后政策题大多
+# 不依赖订单,无单号由 fetch_order 旁路放行,不弹选单卡);物流/订单交给主力
+# Agent(自调业务工具);投诉走确定性话术;闲聊/其他走脚本兜底。
 INTENT_TO_ROUTE: dict[str, str] = {
     "物流": "business",
     "订单": "business",
     "商品咨询": "knowledge",
     "退款退货": "refund_flow",
-    "售后": "business",
+    "售后": "refund_flow",
     "投诉": "complaint",
     "闲聊": "fallback_script",
     "其他": "business",

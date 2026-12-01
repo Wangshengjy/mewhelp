@@ -399,14 +399,25 @@ def _extract_order_id(text: str) -> str | None:
 
 
 async def fetch_order(state, config=None) -> dict:
-    """退款路第一步:定位订单号并取快照。
+    """退款/售后路第一步:定位订单号并取快照。
 
-    顺序:state.order_id → resolved_query 里抽数字;都缺则 ``interrupt`` 暂停图、
-    把 list_user_orders 的卡片数据抛给前端选单(人工接管);resume 后本节点从头
-    重跑,interrupt() 返回所选单号,继续取快照写 order_id/order_data。"""
+    顺序:state.order_id → resolved_query 里抽数字;有单号正常取证不 interrupt
+    (选单卡回填或上下文带单号都走这条)。缺单号按意图分岔:退款诉求仍
+    ``interrupt`` 暂停图、把 list_user_orders 的卡片数据抛给前端选单(人工接管);
+    售后政策题走旁路——大多不依赖具体订单,标记「未取证（无单号）」写进 State
+    传给后续节点,直接放行 retrieve_policy。resume 后本节点从头重跑,interrupt()
+    返回所选单号,继续取快照写 order_id/order_data。"""
     order_id = state.get("order_id") or _extract_order_id(
         state.get("resolved_query") or _user_text(state)
     )
+    if not order_id and state.get("intent") == "售后":
+        # 售后旁路:无单号不弹选单卡,「未取证」标记传给判定提示,防编订单事实
+        return {
+            "order_id": "",
+            "order_data": {},
+            "order_evidence": "未取证（无单号）",
+            "trace": {"fetch_order": {"order_id": "", "interrupted": False, "bypass": "no_order_id"}},
+        }
     interrupted = False
     if not order_id:
         orders = await asyncio.to_thread(mock_data.list_user_orders, state.get("user_id") or "")
@@ -417,6 +428,7 @@ async def fetch_order(state, config=None) -> dict:
     return {
         "order_id": order_id,
         "order_data": order_data,
+        "order_evidence": "",
         "trace": {"fetch_order": {"order_id": order_id, "interrupted": interrupted}},
     }
 
@@ -498,7 +510,11 @@ def _turn_context(state) -> str:
         parts.append(_KNOWLEDGE_EVIDENCE_HINT.strip() + "\n" + state["evidence"])
     if state.get("route") == "refund_flow":
         order_data = state.get("order_data") or {}
-        snapshot = json.dumps(order_data, ensure_ascii=False) if order_data else "(未取到订单快照)"
+        if order_data:
+            snapshot = json.dumps(order_data, ensure_ascii=False)
+        else:
+            # 售后无单号旁路:把「未取证（无单号）」标记如实亮给模型,不编订单事实
+            snapshot = state.get("order_evidence") or "(未取到订单快照)"
         parts.append(f"## 订单快照\n{snapshot}")
         parts.append(REFUND_JUDGE_HINT.strip())
     return "\n\n".join(parts)

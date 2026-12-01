@@ -74,6 +74,15 @@ def create_app(
         from app.tools import registry as tool_registry
 
         tool_registry.scan_builtin()
+        # ch07:启动预算自检——budget.compute() 的 healthy 字段供此处消费;
+        # 不健康 error 级报警(日志可 grep healthy=False),健康只 debug 留痕
+        from app.core import budget
+
+        budget_report = budget.compute(settings)
+        if budget_report.healthy:
+            logger.debug(budget_report.describe())
+        else:
+            logger.error(budget_report.describe())
         # ch05:图与 AsyncSqliteSaver 随应用起止(依赖注入便于测试替换)
         await runtime.init_graph(session_factory=session_factory, settings=settings)
         # ch09:审核/飞轮 API 经 app.state.graph_deps 拿 session_factory+settings

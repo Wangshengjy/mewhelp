@@ -83,6 +83,23 @@ def test_agent_messages_refund_snapshot_in_turn_ctx():
     assert "订单快照" in turn_ctx
 
 
+def test_agent_messages_after_sales_no_order_carries_no_evidence_marker():
+    """售后无单号:fetch_order 旁路标记进 turn_ctx,模型知道订单未取证、不编订单事实。"""
+    state = {
+        "route": "refund_flow",
+        "intent": "售后",
+        "order_id": "",
+        "order_data": {},
+        "order_evidence": "未取证（无单号）",
+        "evidence": "[1] 维修政策",
+        "messages": [_user("商品坏了怎么维修", 7)],
+    }
+    msgs = nodes._agent_messages(state)
+    turn_ctx = msgs[-1].content
+    assert "未取证（无单号）" in turn_ctx
+    assert nodes.REFUND_JUDGE_HINT.strip() in turn_ctx
+
+
 def test_log_model_context_emits_preview(caplog):
     state = {"conversation_id": "c-42", "summary": "用户咨询订单1001"}
     messages = [
