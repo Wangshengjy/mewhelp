@@ -141,11 +141,15 @@ async def classify_intent(state, config=None) -> dict:
     # ch09:意图进当前 trace 的 metadata+tag(未配 Langfuse 时静默跳过),Cost Control 按意图分堆
     tag_intent(intent, confidence)
     route = INTENT_TO_ROUTE.get(intent, "business")
+    guard = verdict.get("guard")
+    trace = {"intent": intent, "intent_confidence": confidence, "route": route}
+    if guard:
+        trace["intent_guard"] = guard
     return {
         "intent": intent,
         "intent_confidence": confidence,
         "route": route,
-        "trace": {"intent": intent, "intent_confidence": confidence, "route": route},
+        "trace": trace,
     }
 
 

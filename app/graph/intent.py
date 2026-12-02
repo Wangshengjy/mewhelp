@@ -9,6 +9,7 @@
   不走 build_chat_model 的 lru_cache——两处模型名可能不同,缓存键会串。
 """
 import logging
+import re
 from typing import Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -30,6 +31,13 @@ class IntentLabel(BaseModel):
 
     intent: IntentLabelType
     confidence: float = Field(default=0.5, ge=0.0, le=1.0, description="判断把握,0~1")
+
+
+# 政策咨询护栏:LLM 分类有温度之外的摇摆,同一句「退货政策是什么」三天给了三个标签。
+# 只要被判成退款退货、而句式明显是了解规则的咨询(政策/流程/时效/条件…),确定性改判
+# 商品咨询(知识检索带引用作答)。真正的办理诉求(「帮我退了」「订单1001退货」)不含
+# 这些咨询词,不受影响,缺单号照常 interrupt 弹选单卡。
+_POLICY_INFO_RE = re.compile(r"政策|流程|规定|条件|时效|规则|多久|几天|说明|是什么|谁出|谁承担")
 
 
 def build_intent_model(settings: Settings) -> ChatOpenAI:
@@ -73,4 +81,7 @@ async def classify(
         return {"intent": "其他", "confidence": 0.0}
     if intent not in INTENTS:
         return {"intent": "其他", "confidence": 0.0}
+    if intent == "退款退货" and _POLICY_INFO_RE.search(query):
+        logger.info("政策咨询护栏命中:%r 判了退款退货,改判商品咨询", query)
+        return {"intent": "商品咨询", "confidence": confidence, "guard": "policy_question"}
     return {"intent": intent, "confidence": max(0.0, min(1.0, confidence))}

@@ -29,11 +29,38 @@ class RaisingChatModel:
         raise RuntimeError("upstream 402")
 
 
-def test_classify_returns_label_and_confidence(settings):
+def test_classify_policy_question_guard_downgrades_to_knowledge(settings):
+    """政策咨询护栏:「退货政策是什么」是了解规则,LLM 误判退款退货时确定性改判商品咨询。"""
     out = asyncio.run(
         intent.classify("退货政策是什么", settings, lambda s: FakeChatModel("退款退货", 0.83))
     )
-    assert out == {"intent": "退款退货", "confidence": 0.83}
+    assert out == {"intent": "商品咨询", "confidence": 0.83, "guard": "policy_question"}
+
+
+def test_classify_real_refund_demand_not_guarded(settings):
+    """真办理诉求(含订单号、无咨询词)不降级:缺单号时仍走 interrupt 弹选单卡。"""
+    out = asyncio.run(
+        intent.classify("订单1001给我退款", settings, lambda s: FakeChatModel("退款退货", 0.95))
+    )
+    assert out == {"intent": "退款退货", "confidence": 0.95}
+
+
+def test_classify_after_sales_policy_question_not_guarded(settings):
+    """护栏只管退款退货:售后判成售后时保持原样(refund_flow 无单号旁路已兜,不弹卡)。"""
+    out = asyncio.run(
+        intent.classify("商品坏了怎么维修", settings, lambda s: FakeChatModel("售后", 0.9))
+    )
+    assert out == {"intent": "售后", "confidence": 0.9}
+
+
+def test_classify_guard_applies_even_with_order_number(settings):
+    """咨询词优先:「订单1001的退货政策是什么」是问规则不是办退款,照样降级。"""
+    out = asyncio.run(
+        intent.classify(
+            "订单1001的退货政策是什么", settings, lambda s: FakeChatModel("退款退货", 0.9)
+        )
+    )
+    assert out["intent"] == "商品咨询" and out.get("guard") == "policy_question"
 
 
 def test_classify_passes_history_for_coreference(settings):

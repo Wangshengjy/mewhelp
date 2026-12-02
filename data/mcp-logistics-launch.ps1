@@ -1,0 +1,1 @@
+& "C:\Users\85927\Desktop\Claude code\mewhelp\.venv\Scripts\python.exe" "C:\Users\85927\Desktop\Claude code\mewhelp\mcp_servers\logistics_server.py" *>> "C:\Users\85927\Desktop\Claude code\mewhelp\log\mcp-logistics.log"
