@@ -379,6 +379,23 @@ def test_parse_parallel_qa_rejects_malformed_output():
     assert questions == ["q"] and answers == ["a"]
 
 
+def test_parse_parallel_qa_tolerates_trailing_text_and_control_chars():
+    """真实模型花活：JSON 后拖解释文字、字符串里夹裸换行——都应解析成功。"""
+    # 尾随多余文本（Extra data）
+    questions, answers = pipeline.parse_parallel_qa(
+        '{"questions": ["q1"], "answers": ["a1"]}\n以上是从对话中抽取的问答对。'
+    )
+    assert questions == ["q1"] and answers == ["a1"]
+    # 字符串内裸控制字符（strict JSON 报 Invalid control character）
+    questions, answers = pipeline.parse_parallel_qa(
+        '{"questions": ["q1"], "answers": ["第一行\n第二行"]}'
+    )
+    assert answers == ["第一行\n第二行"]
+    # 截断的 JSON（Unterminated string）仍然拒绝——不静默吞半截数据
+    with pytest.raises(RuntimeError):
+        pipeline.parse_parallel_qa('{"questions": ["q1"], "answers": ["未闭合的字符串')
+
+
 # ---------------------------------------------------------------------------
 # kb_dedup + 审核
 # ---------------------------------------------------------------------------

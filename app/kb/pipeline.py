@@ -506,8 +506,10 @@ def parse_parallel_qa(raw_text: str) -> tuple[list[str], list[str]]:
     """Parse the strict parallel-array JSON the mining model must return."""
     cleaned = _JSON_FENCE_RE.sub("", raw_text.strip()).strip()
     try:
-        payload = json.loads(cleaned)
-    except json.JSONDecodeError as exc:
+        # strict=False：容忍字符串里的裸换行/制表符（控制字符并入字符串内容）；
+        # raw_decode：只取第一个合法 JSON 值，模型在 JSON 结束后拖的尾随文本忽略
+        payload, _ = json.JSONDecoder(strict=False).raw_decode(cleaned)
+    except (json.JSONDecodeError, ValueError) as exc:
         raise RuntimeError(f"挖掘模型输出不是合法 JSON：{type(exc).__name__}") from exc
     if not isinstance(payload, dict) or not isinstance(payload.get("questions"), list) or not isinstance(
         payload.get("answers"), list
@@ -543,6 +545,9 @@ def mine_conversations(
             api_key=settings.chat_api_key,
             model=settings.chat_model,
             temperature=0.1,
+            # 一批会话能抽出几十对问答，默认输出上限会截断 JSON（Unterminated string），
+            # 显式提到 8192；配合 scripts.kb_mine --batch-size 调小批次双保险
+            max_tokens=8192,
         )
         model = lambda messages: chat.invoke(messages)  # noqa: E731
 
