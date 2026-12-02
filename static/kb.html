@@ -145,6 +145,7 @@
     .pill.key { background: #e6f7f0; color: #1f8f66; }
     .pill.table { background: #fdf3e2; color: #a86a12; }
     .pill.warn { background: #fdeef0; color: var(--red); }
+    .pill.mute { background: #eef1f6; color: var(--muted); }
 
     .stat-grid { display: flex; flex-wrap: wrap; gap: 12px; }
     .stat {
@@ -217,7 +218,7 @@
 
     <section class="card">
       <h2>粘贴 Markdown 就地预览</h2>
-      <p class="hint">只切不写，用于验证切块规则（标题切分 / 100 字重叠 / 表格复制表头）。</p>
+      <p class="hint">只切不写，用于验证切块规则（标题切分 / 100 字重叠 / 表格复制表头）。预览后自动对前 3 块做入库查重：相似度 ≥0.85 视为库中已有、≥0.60 为有相似块。</p>
       <textarea id="preview-content" placeholder="# 文档标题&#10;## 小节标题&#10;正文……"></textarea>
       <div class="row" style="margin-top:10px">
         <select id="preview-type" style="width:auto">
@@ -228,6 +229,7 @@
         <button class="btn small" id="btn-preview">切块预览</button>
       </div>
       <div class="chunk-list" id="preview-result"></div>
+      <div id="preview-match-result" style="margin-top:10px"></div>
     </section>
 
     <section class="card">
@@ -336,16 +338,47 @@
     } catch (err) { $('materials').innerHTML = `<span class="pill warn">加载失败：${err.message}</span>`; }
   });
 
+  function verdictBadge(item, note) {
+    if (item.verdict === 'hit') {
+      return '<span class="pill warn">🔴 库中已有高度相似块（' + Number(item.best.score).toFixed(2) + '）</span>' +
+        `<div class="meta">相似块来源：${item.best.source} · ${item.best.content.slice(0, 60)}${item.best.content.length > 60 ? '…' : ''}</div>`;
+    }
+    if (item.verdict === 'near') return `<span class="pill table">🟡 有相似块（${Number(item.best.score).toFixed(2)}），可对比后决定</span>`;
+    if (item.verdict === 'miss') return '<span class="pill key">🟢 未命中，可入库</span>';
+    return `<span class="pill mute">查重不可用：${note || '检索降级'}</span>`;
+  }
+
+  async function renderPreviewMatch(body, totalChunks) {
+    const mount = $('preview-match-result');
+    mount.innerHTML = '<span class="pill mute">查重中…</span>';
+    try {
+      const data = await api('/api/kb/preview-match', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body
+      });
+      const items = $('preview-result').querySelectorAll('.chunk-item');
+      data.chunks.forEach((item, index) => {
+        if (items[index]) items[index].insertAdjacentHTML('beforeend', verdictBadge(item, data.note));
+      });
+      mount.innerHTML = totalChunks > data.chunks.length
+        ? '<span class="pill mute">仅前 3 块参与查重（控制嵌入费用）</span>'
+        : '';
+    } catch (err) { mount.innerHTML = `<span class="pill mute">查重不可用：${err.message}</span>`; }
+  }
+
   $('btn-preview').addEventListener('click', async () => {
+    const body = JSON.stringify({ content: $('preview-content').value, content_type: $('preview-type').value });
     try {
       const data = await api('/api/kb/preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: $('preview-content').value, content_type: $('preview-type').value })
+        body
       });
       $('preview-result').innerHTML =
         `<div class="meta">共 ${data.chunk_count} 块 · 关键条款 ${data.key_clause_count} · 表格块 ${data.table_block_count}</div>` +
         data.chunks.map((chunk) => chunkHtml(chunk, {})).join('');
+      renderPreviewMatch(body, data.chunk_count);
     } catch (err) { setMsg('entry-msg', 'err', '预览失败：' + err.message); }
   });
 

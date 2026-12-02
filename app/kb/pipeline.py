@@ -22,7 +22,7 @@ from app.kb.chunker import Chunk, chunk_document, contains_key_clause, document_
 from app.kb.embeddings import embed_texts
 from app.kb.milvus_store import MilvusStore
 from app.kb import retrieval as kb_retrieval
-from app.kb.retrieval import RetrievalResult, retrieve as dense_retrieve
+from app.kb.retrieval import DEGRADE_EMPTY_MESSAGE, RetrievalResult, retrieve as dense_retrieve
 from app.models import Conversation, KnowledgeChunk, Message
 from app.repositories import knowledge as knowledge_repository
 from app.repositories import qa_staging as staging_repository
@@ -35,6 +35,9 @@ MINED_CONTENT_TYPE = "mined"
 DEFAULT_BATCH_SIZE = 20
 DEFAULT_EMBED_BATCH_SIZE = 32
 DEFAULT_TOP_K = 3
+PREVIEW_MATCH_TOP_CHUNKS = 3
+PREVIEW_MATCH_HIT_SCORE = 0.85
+PREVIEW_MATCH_NEAR_SCORE = 0.60
 
 MINING_SYSTEM_PROMPT = (
     "你是客服知识挖掘助手。下面给你若干段历史客服对话，请从中抽取“用户问法 + 客服答案”问答对。\n"
@@ -130,6 +133,49 @@ def document_previews(documents: Sequence[dict]) -> list[dict]:
             }
         )
     return previews
+
+
+# ---------------------------------------------------------------------------
+# 预览查重（POST /api/kb/preview-match）：只读不写，只查前 3 块防 embed 费用失控
+# ---------------------------------------------------------------------------
+
+def preview_match_chunks(
+    session_factory: Callable[[], Session],
+    settings: Settings,
+    content: str,
+    content_type: str,
+) -> dict:
+    """切块后就地查重：对前 3 块逐块 dense 检索 top1，按分数判定库里是否已有相似块。
+
+    判定阈值：score≥0.85 → hit（高度相似）；0.60≤score<0.85 → near（有相似块）；
+    <0.60 或 0 召回 → miss（未命中可入库）；检索降级 → unavailable（note 说明原因）。
+    检索 query 与向量化文本同构（category/questions/answer 三格拼接），相似度才有可比性。
+    """
+    chunks = chunk_document(content, content_type)
+    degraded = False
+    note: str | None = None
+    results: list[dict] = []
+    for chunk in chunks[:PREVIEW_MATCH_TOP_CHUNKS]:
+        query = f"{chunk.category}\n{chunk.questions}\n{chunk.answer}"
+        result = retrieve_for_api(session_factory, settings, query, top_k=1, mode="dense")
+        if result.degraded and result.note != DEGRADE_EMPTY_MESSAGE:
+            degraded = True
+            note = note or result.note
+            results.append({**chunk_preview(chunk), "best": None, "verdict": "unavailable"})
+            continue
+        top1 = result.matches[0] if result.matches else None
+        score = top1["score"] if top1 else None
+        best = None
+        if score is not None and score >= PREVIEW_MATCH_HIT_SCORE:
+            verdict = "hit"
+            best = {"score": score, "source": top1["category"], "content": top1["answer"]}
+        elif score is not None and score >= PREVIEW_MATCH_NEAR_SCORE:
+            verdict = "near"
+            best = {"score": score, "source": top1["category"], "content": top1["answer"]}
+        else:
+            verdict = "miss"
+        results.append({**chunk_preview(chunk), "best": best, "verdict": verdict})
+    return {"chunks": results, "degraded": degraded, "note": note}
 
 
 # ---------------------------------------------------------------------------

@@ -219,6 +219,141 @@ def test_entries_vectorize_marks_rows_done(test_app, client, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# 预览查重（POST /api/kb/preview-match）
+# ---------------------------------------------------------------------------
+
+PREVIEW_MATCH_BODY = {
+    "content": "# 测试政策\n\n## 运费计算\n\n满 99 元包邮，未满 99 元收取 10 元运费。",
+    "content_type": "policy",
+}
+
+
+def mock_dense_hits(test_app, monkeypatch, hits):
+    """把 dense 检索钉死为每次返回给定 (chunk_id, score)；记录检索 query 供断言。"""
+    queries: list[str] = []
+
+    def fake_embed(settings, texts):
+        queries.extend(texts)
+        return [[0.1] * 1024 for _ in texts]
+
+    class FakeStore:
+        def __init__(self, uri):
+            self.uri = uri
+
+        def search(self, query_vector, top_k):
+            assert top_k == 1, "查重每块只取 top1，控制费用"
+            return list(hits)
+
+    with_dense_settings(test_app)
+    monkeypatch.setattr("app.kb.retrieval.embed_texts", fake_embed)
+    monkeypatch.setattr("app.kb.retrieval.MilvusStore", FakeStore)
+    return queries
+
+
+def test_preview_match_hit_above_threshold(test_app, client, monkeypatch):
+    chunk_id = seed_chunk(test_app)
+    queries = mock_dense_hits(test_app, monkeypatch, [(chunk_id, 0.91)])
+
+    response = client.post("/api/kb/preview-match", json=PREVIEW_MATCH_BODY)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert set(data) == {"chunks", "degraded", "note"}
+    assert data["degraded"] is False
+    assert data["note"] is None
+    item = data["chunks"][0]
+    assert item["verdict"] == "hit"
+    assert item["best"]["score"] == 0.91
+    assert item["best"]["source"] == "货运与运费 > 运费计算"
+    assert "满 99 元包邮" in item["best"]["content"]
+    assert item["questions"] == "运费计算"
+    assert "运费计算" in queries[0] and "满 99 元包邮" in queries[0], "检索 query 与向量化文本同构（三格拼接）"
+    assert chunk_ids(test_app) == [chunk_id], "查重只读不写（库里只有种子那一块）"
+
+
+def test_preview_match_near_between_thresholds(test_app, client, monkeypatch):
+    chunk_id = seed_chunk(test_app)
+    mock_dense_hits(test_app, monkeypatch, [(chunk_id, 0.72)])
+
+    item = client.post("/api/kb/preview-match", json=PREVIEW_MATCH_BODY).json()["chunks"][0]
+
+    assert item["verdict"] == "near"
+    assert item["best"]["score"] == 0.72
+
+
+def test_preview_match_miss_below_threshold(test_app, client, monkeypatch):
+    chunk_id = seed_chunk(test_app)
+    mock_dense_hits(test_app, monkeypatch, [(chunk_id, 0.40)])
+
+    item = client.post("/api/kb/preview-match", json=PREVIEW_MATCH_BODY).json()["chunks"][0]
+
+    assert item["verdict"] == "miss"
+    assert item["best"] is None
+
+
+def test_preview_match_miss_when_store_recalls_nothing(test_app, client, monkeypatch):
+    seed_chunk(test_app)
+    mock_dense_hits(test_app, monkeypatch, [])
+
+    data = client.post("/api/kb/preview-match", json=PREVIEW_MATCH_BODY).json()
+
+    assert data["chunks"][0]["verdict"] == "miss", "0 召回属于未命中可入库，不算降级"
+    assert data["chunks"][0]["best"] is None
+    assert data["degraded"] is False
+
+
+def test_preview_match_unavailable_when_milvus_down(test_app, client, monkeypatch):
+    seed_chunk(test_app)
+
+    class BrokenStore:
+        def __init__(self, uri):
+            raise MilvusUnavailableError("连接失败")
+
+    with_dense_settings(test_app)
+    monkeypatch.setattr("app.kb.retrieval.embed_texts", lambda settings, texts: [[0.1] * 1024 for _ in texts])
+    monkeypatch.setattr("app.kb.retrieval.MilvusStore", BrokenStore)
+
+    data = client.post("/api/kb/preview-match", json=PREVIEW_MATCH_BODY).json()
+
+    assert data["degraded"] is True
+    assert "Milvus" in data["note"]
+    assert data["chunks"][0]["verdict"] == "unavailable"
+    assert data["chunks"][0]["best"] is None
+
+
+def test_preview_match_checks_only_first_three_chunks(test_app, client, monkeypatch):
+    seed_chunk(test_app)
+    mock_dense_hits(test_app, monkeypatch, [(1, 0.91)])
+    long_doc = "# 长文档\n\n## 一\n\n内容一。\n\n## 二\n\n内容二。\n\n## 三\n\n内容三。\n\n## 四\n\n内容四。"
+
+    data = client.post("/api/kb/preview-match", json={**PREVIEW_MATCH_BODY, "content": long_doc}).json()
+
+    assert len(data["chunks"]) == 3, "只查前 3 块，防粘贴长文时嵌入费用失控"
+
+
+def test_preview_match_rejects_unknown_content_type(client):
+    response = client.post(
+        "/api/kb/preview-match",
+        json={"content": "# 标题\n\n## 小节\n\n正文", "content_type": "movie"},
+    )
+
+    assert response.status_code == 422
+
+
+def test_kb_page_pins_preview_match_badge_contract(client):
+    """页面契约：查重徽章文案与独立渲染区，防前端契约漂移（照 ch09 钉页面的写法）。"""
+    html = client.get("/kb").text
+
+    assert "preview-match" in html                       # 查重数据源端点
+    assert 'id="preview-match-result"' in html           # 独立查重结果区（失败不影响块列表）
+    assert "库中已有高度相似块" in html                    # hit 徽章
+    assert "有相似块" in html and "可对比后决定" in html    # near 徽章
+    assert "未命中，可入库" in html                        # miss 徽章
+    assert "查重不可用" in html                           # unavailable 灰显
+    assert "仅前 3 块" in html                            # 费用护栏提示
+
+
+# ---------------------------------------------------------------------------
 # 账本统计
 # ---------------------------------------------------------------------------
 

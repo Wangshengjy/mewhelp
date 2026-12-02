@@ -53,6 +53,14 @@ def kb_preview(payload: KbPreviewRequest) -> dict:
     }
 
 
+@router.post("/preview-match")
+def kb_preview_match(payload: KbPreviewRequest, request: Request) -> dict:
+    """预览后就地查重：前 3 块逐块 dense 检索 top1，判定库中是否已有相似块（只读不写）。"""
+    return kb_pipeline.preview_match_chunks(
+        request.app.state.session_factory, _settings(request), payload.content, payload.content_type
+    )
+
+
 @router.post("/entries")
 def kb_entries(payload: KbEntryRequest, request: Request) -> dict:
     """手工录入：切块 + 指纹查重 + 入库(pending)，勾选后顺手向量化。"""
