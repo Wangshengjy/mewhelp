@@ -77,9 +77,33 @@ def kb_entries(payload: KbEntryRequest, request: Request) -> dict:
     return result
 
 
+def _ledger_diagnosis(pending: int, done: int, milvus: int | None, note: str | None) -> list[str]:
+    """对账不一致时给出人话原因与修复办法（账本面板 diagnosis 行）。"""
+    if milvus is None:
+        return [f"Milvus 不可达（{note or '未知原因'}）→ 解决：docker compose ps 查容器状态，起来后刷新账本"]
+    items: list[str] = []
+    if pending > 0:
+        items.append(
+            f"有 {pending} 条块待向量化（录入时没勾『顺手向量化』，或修块/审核产生了新块）→ "
+            "解决：跑 python -m scripts.kb_vectorize 补嵌"
+        )
+    if done > milvus:
+        items.append(
+            f"有 {done - milvus} 条块标记 done 但 Milvus 缺失。常见原因：集合重建只重嵌了文档块，"
+            "挖知识入库的块漏嵌；或修块重嵌时个别写入失败 → 解决：把缺失块置回 pending 后跑 kb_vectorize；"
+            "缺得多就 kb_build --reset + kb_vectorize 全量重建（向量是缓存，可安全重建）"
+        )
+    if done < milvus:
+        items.append(
+            f"Milvus 比账本多 {milvus - done} 条（幽灵向量，多为重建后残留）→ "
+            "解决：drop knowledge 集合后跑 kb_build --reset + kb_vectorize 全量重建"
+        )
+    return items
+
+
 @router.get("/stats")
 def kb_stats(request: Request) -> dict:
-    """三态账本：pending / done / Milvus 计数。"""
+    """三态账本：pending / done / Milvus 计数 + 不一致时的原因与修复建议。"""
     session_factory: Callable[[], Session] = request.app.state.session_factory
     with session_factory() as session:
         ledger = knowledge_repository.stats(session)
@@ -90,7 +114,8 @@ def kb_stats(request: Request) -> dict:
         milvus_count = store.count()
     except Exception as exc:
         note = f"Milvus 不可达：{type(exc).__name__}"
-    return {**ledger, "milvus": milvus_count, "note": note}
+    diagnosis = _ledger_diagnosis(ledger.get("pending", 0), ledger.get("done", 0), milvus_count, note)
+    return {**ledger, "milvus": milvus_count, "note": note, "diagnosis": diagnosis}
 
 
 @router.post("/search")

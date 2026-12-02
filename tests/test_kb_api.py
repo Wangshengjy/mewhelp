@@ -377,7 +377,60 @@ def test_stats_reports_ledger_with_milvus_count(test_app, client, monkeypatch):
     response = client.get("/api/kb/stats")
 
     assert response.status_code == 200
-    assert response.json() == {"pending": 2, "done": 0, "total": 2, "milvus": 7, "note": None}
+    assert response.json() == {
+        "pending": 2,
+        "done": 0,
+        "total": 2,
+        "milvus": 7,
+        "note": None,
+        "diagnosis": [
+            "有 2 条块待向量化（录入时没勾『顺手向量化』，或修块/审核产生了新块）→ "
+            "解决：跑 python -m scripts.kb_vectorize 补嵌",
+            "Milvus 比账本多 7 条（幽灵向量，多为重建后残留）→ "
+            "解决：drop knowledge 集合后跑 kb_build --reset + kb_vectorize 全量重建",
+        ],
+    }
+
+
+def test_stats_diagnosis_flags_missing_vectors_when_done_exceeds_milvus(test_app, client, monkeypatch):
+    """done > milvus：done-but-missing（如集合重建漏嵌挖知识块）→ 诊断给补嵌办法。"""
+    first = seed_chunk(test_app)
+    second = seed_chunk(test_app, questions="发票开具", answer="电子发票可在订单详情页开具。")
+    with test_app.state.session_factory() as session:
+        for chunk_id in (first, second):
+            knowledge_repository.mark_done(session, chunk_id, f"vec-{chunk_id}")
+        session.commit()
+    monkeypatch.setattr("app.api.kb.MilvusStore", lambda uri: FakeCountingStore(count=1))
+
+    response = client.get("/api/kb/stats")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["done"] == 2
+    assert data["milvus"] == 1
+    assert len(data["diagnosis"]) == 1
+    assert "1 条块标记 done 但 Milvus 缺失" in data["diagnosis"][0]
+    assert "kb_vectorize" in data["diagnosis"][0]
+
+
+def test_stats_diagnosis_empty_when_ledger_matches(test_app, client, monkeypatch):
+    """账本与 Milvus 对得上 → diagnosis 为空列表，页面显示对得上。"""
+    first = seed_chunk(test_app)
+    second = seed_chunk(test_app, questions="包邮门槛", answer="满 99 元包邮。")
+    with test_app.state.session_factory() as session:
+        for chunk_id in (first, second):
+            knowledge_repository.mark_done(session, chunk_id, f"vec-{chunk_id}")
+        session.commit()
+    monkeypatch.setattr("app.api.kb.MilvusStore", lambda uri: FakeCountingStore(count=2))
+
+    response = client.get("/api/kb/stats")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["pending"] == 0
+    assert data["done"] == 2
+    assert data["milvus"] == 2
+    assert data["diagnosis"] == []
 
 
 def test_stats_reports_milvus_outage_as_note(test_app, client, monkeypatch):

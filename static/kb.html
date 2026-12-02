@@ -213,6 +213,7 @@
         <div class="stat"><span>Milvus 集合</span><b>knowledge</b></div>
       </div>
       <p class="meta" id="stats-note" style="margin:4px 0"></p>
+      <div id="stats-diagnosis"></div>
       <div class="row"><button class="btn ghost small" id="btn-stats">刷新账本</button></div>
     </section>
 
@@ -331,6 +332,8 @@
       $('stat-done').textContent = data.done;
       $('stat-milvus').textContent = data.milvus === null ? '—' : data.milvus;
       $('stats-note').textContent = data.note || (data.done === data.milvus ? '两侧对得上 ✅' : '⚠ 两侧数量不一致，检索可能受损');
+      $('stats-diagnosis').innerHTML = (data.diagnosis || [])
+        .map((line) => `<p class="meta" style="margin:2px 0">· ${line}</p>`).join('');
     } catch (err) { setMsg('entry-msg', 'err', '账本加载失败：' + err.message); }
   }
 
