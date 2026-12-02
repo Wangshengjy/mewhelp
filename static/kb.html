@@ -183,6 +183,11 @@
     .msg.info { display: block; background: var(--blue-soft); color: var(--blue); }
 
     label.inline { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+
+    .doc-table { width: 100%; border-collapse: collapse; }
+    .doc-table th, .doc-table td { border: 1px solid var(--line, #ddd); padding: 6px 8px; text-align: left; }
+    .doc-table th { background: rgba(0,0,0,0.04); }
+    .stat b { font-size: 1.7rem; display: block; }
   </style>
 </head>
 <body>
@@ -204,16 +209,19 @@
       <div class="row">
         <div class="stat"><span>pending 待向量化</span><b id="stat-pending">—</b></div>
         <div class="stat"><span>done 已向量化</span><b id="stat-done">—</b></div>
-        <div class="stat"><span>Milvus 计数</span><b id="stat-milvus">—</b></div>
-        <div class="row"><button class="btn ghost small" id="btn-stats">刷新账本</button></div>
+        <div class="stat"><span>Milvus 条数</span><b id="stat-milvus">—</b></div>
+        <div class="stat"><span>Milvus 集合</span><b>knowledge</b></div>
       </div>
+      <p class="meta" id="stats-note" style="margin:4px 0"></p>
+      <div class="row"><button class="btn ghost small" id="btn-stats">刷新账本</button></div>
     </section>
 
     <section class="card">
       <h2>材料清单与切块预览</h2>
-      <p class="hint">扫描 data/kb/*.md，按标题层级切块；关键条款与表格块会打标。</p>
+      <p class="hint">只读不写：扫描 data/kb/*.md，按标题层级切块；关键条款与表格块会打标。</p>
       <button class="btn ghost small" id="btn-materials">加载材料清单</button>
-      <div class="doc-list" id="materials"></div>
+      <div id="materials"></div>
+      <div class="chunk-list" id="material-chunks" style="margin-top:10px"></div>
     </section>
 
     <section class="card">
@@ -277,6 +285,7 @@
       <h2>就地修块（ch04）</h2>
       <p class="hint">diff data/kb/*.md 与 knowledge_chunks：按 section_path 指纹比对，就地更新改动块（保留 id、只重嵌入改动块）、删除消失块、新增新块。</p>
       <button class="btn small" id="btn-repatch">执行就地修块</button>
+      <p class="hint">diff data/kb 源文档 → 只动差异块（更新/删除/新增）→ 重嵌入；可重复执行，不会重复入库。</p>
       <p class="msg" id="repatch-msg"></p>
     </section>
   </main>
@@ -321,21 +330,45 @@
       $('stat-pending').textContent = data.pending;
       $('stat-done').textContent = data.done;
       $('stat-milvus').textContent = data.milvus === null ? '—' : data.milvus;
+      $('stats-note').textContent = data.note || (data.done === data.milvus ? '两侧对得上 ✅' : '⚠ 两侧数量不一致，检索可能受损');
     } catch (err) { setMsg('entry-msg', 'err', '账本加载失败：' + err.message); }
   }
 
+  let _docs = [];
   $('btn-materials').addEventListener('click', async () => {
     $('materials').innerHTML = '<span class="meta">加载中…</span>';
+    $('material-chunks').innerHTML = '';
     try {
       const data = await api('/api/kb/materials');
-      $('materials').innerHTML = data.documents.map((doc) => `
-        <div class="doc-item">
-          <details class="doc-toggle">
-            <summary>${doc.file} · ${doc.chars} 字 · ${doc.chunk_count} 块 · 关键条款 ${doc.key_clause_count} · 表格块 ${doc.table_block_count}</summary>
-            <div class="chunk-list">${doc.chunks.map((chunk) => chunkHtml(chunk, {})).join('')}</div>
-          </details>
-        </div>`).join('');
+      _docs = data.documents;
+      const rows = _docs.map((doc, i) => {
+        const badges = [];
+        if (doc.key_clause_count > 0) badges.push(`<span class="pill key">${doc.key_clause_count} 节</span>`);
+        if (doc.table_block_count > 0) badges.push(`<span class="pill table">析表 ${doc.table_block_count}</span>`);
+        return `<tr>
+          <td>${doc.file}</td><td>${doc.content_type}</td>
+          <td>${doc.chars}</td><td>${doc.lines}</td>
+          <td>${doc.chunk_count}</td><td>${doc.key_clause_count}</td>
+          <td>${badges.join(' ') || '—'}</td>
+          <td><button class="btn ghost small" data-doc="${i}">看切块</button></td>
+        </tr>`;
+      }).join('');
+      $('materials').innerHTML = `
+        <table class="doc-table">
+          <thead><tr><th>文件</th><th>类型</th><th>字符</th><th>行</th>
+          <th>切出块数</th><th>关键条款</th><th>特性</th><th>操作</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>`;
     } catch (err) { $('materials').innerHTML = `<span class="pill warn">加载失败：${err.message}</span>`; }
+  });
+
+  $('materials').addEventListener('click', (event) => {
+    const btn = event.target.closest('button[data-doc]');
+    if (!btn) return;
+    const doc = _docs[Number(btn.dataset.doc)];
+    $('material-chunks').innerHTML =
+      `<div class="meta">【${doc.file}】${doc.chunk_count} 块：</div>` +
+      doc.chunks.map((chunk) => chunkHtml(chunk, {})).join('');
   });
 
   function verdictBadge(item, note) {

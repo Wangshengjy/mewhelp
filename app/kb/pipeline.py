@@ -70,6 +70,7 @@ def load_kb_documents(kb_dir: Path) -> list[dict]:
                 "file": path.name,
                 "title": document_title(text) or path.stem,
                 "chars": len(text),
+                "lines": text.count("\n") + 1,
                 "content_type": content_type,
                 "chunks": chunk_document(text, content_type),
             }
@@ -126,6 +127,7 @@ def document_previews(documents: Sequence[dict]) -> list[dict]:
                 "title": document["title"],
                 "content_type": document["content_type"],
                 "chars": document["chars"],
+                "lines": document["lines"],
                 "chunk_count": len(chunks),
                 "key_clause_count": sum(1 for chunk in chunks if chunk.is_key_clause),
                 "table_block_count": sum(1 for chunk in chunks if chunk.is_table_block),
