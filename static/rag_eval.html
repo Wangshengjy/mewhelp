@@ -161,6 +161,7 @@
       <p class="sub">MRR 看排得够不够靠前，Recall@5 看这题要的证据在前五条里凑齐了没。柱子都是机械算出来的，按 A/B/C/E 四个可作答分桶展示；
         没有标准答案的 D_absent 库外桶不参与下图，它的成绩在「忠实度与拒答」卡里。</p>
       <div class="metric-toggle" id="metric-toggle"></div>
+      <div class="metric-toggle" id="strategy-toggle"></div>
       <div class="legend" id="chart-legend"></div>
       <div class="chart-box" id="chart-box"></div>
       <div class="hint-box" id="chart-hint"></div>
@@ -220,6 +221,7 @@
       const pageSize = 10;
       let pollTimer = null;
       let metric = "mrr";
+      let chartStrategy = "all";
       let history = [];
       let histMetric = "mrr";
 
@@ -331,8 +333,30 @@
         });
       }
 
+      function visibleStrategies() {
+        const all = strategyList();
+        return chartStrategy === "all" || !all.includes(chartStrategy) ? all : [chartStrategy];
+      }
+
+      function renderStrategyToggle() {
+        const box = document.querySelector("#strategy-toggle");
+        const options = [["all", "全部策略"]].concat(strategyList().map((s) => [s, STRATEGY_SHORT[s] || s]));
+        box.innerHTML = options.map(([key, label]) =>
+          `<button class="mtab${chartStrategy === key ? " active" : ""}" data-strategy="${key}">${label}</button>`
+        ).join("");
+        box.querySelectorAll(".mtab").forEach((tab) => {
+          tab.addEventListener("click", () => {
+            chartStrategy = tab.dataset.strategy;
+            renderStrategyToggle();
+            renderLegend();
+            renderChart();
+            renderChartHint();
+          });
+        });
+      }
+
       function renderLegend() {
-        document.querySelector("#chart-legend").innerHTML = strategyList().map((s) =>
+        document.querySelector("#chart-legend").innerHTML = visibleStrategies().map((s) =>
           `<span class="key"><span class="dot" style="background:${STRATEGY_COLOR[s] || "#999"}"></span>${STRATEGY_SHORT[s] || s}</span>`
         ).join("");
       }
@@ -340,7 +364,7 @@
       function renderChart() {
         const box = document.querySelector("#chart-box");
         if (!report) { box.innerHTML = '<div class="empty">暂无报告</div>'; return; }
-        const strategies = strategyList();
+        const strategies = visibleStrategies();
         const buckets = presentBuckets();
         const groups = metric === "coverage" ? ["overall"] : [...buckets, "overall"];
         const W = 780, H = 320;
@@ -388,7 +412,7 @@
       function weakestCombo() {
         let weakest = null;
         for (const group of presentBuckets()) {
-          for (const s of strategyList()) {
+          for (const s of visibleStrategies()) {
             const value = metricValue(s, group);
             if (value === null) continue;
             if (!weakest || value < weakest.value) weakest = { group, strategy: s, value };
@@ -401,9 +425,9 @@
         const box = document.querySelector("#chart-hint");
         if (!report) { box.innerHTML = ""; return; }
         const lines = [];
-        const best = bestStrategy("retrieval", metric === "coverage" ? "mrr" : metric);
+        const visible = visibleStrategies();
         if (metric === "coverage") {
-          const coverageBest = strategyList()
+          const coverageBest = visible
             .map((s) => ({ s, value: (report.evidence_coverage || {})[s]?.coverage }))
             .filter((x) => typeof x.value === "number")
             .sort((a, b) => b.value - a.value)[0];
@@ -411,10 +435,19 @@
         } else {
           const weak = weakestCombo();
           if (weak) {
-            lines.push(`读图：<b>${BUCKET_CN[weak.group] || weak.group}</b>用<b>${STRATEGY_SHORT[weak.strategy]}</b>只有 <b>${fmt(weak.value)}</b>，明显低于其他策略——重点看${BUCKET_CN[weak.group]}这条线，检索优化的力气优先花在这。`);
+            const single = visible.length === 1;
+            lines.push(single
+              ? `读图：<b>${STRATEGY_SHORT[weak.strategy]}</b>在<b>${BUCKET_CN[weak.group] || weak.group}</b>只有 <b>${fmt(weak.value)}</b>，是它最弱的桶——单看这一条线时，${BUCKET_CN[weak.group]}就是它的短板。`
+              : `读图：<b>${BUCKET_CN[weak.group] || weak.group}</b>用<b>${STRATEGY_SHORT[weak.strategy]}</b>只有 <b>${fmt(weak.value)}</b>，明显低于其他策略——重点看${BUCKET_CN[weak.group]}这条线，检索优化的力气优先花在这。`);
           }
-          if (best) {
-            lines.push(`总体最优：<b>${STRATEGY_SHORT[best.strategy]}</b>（${fmt(best.value)}）——线上默认策略 <code>RETRIEVAL_STRATEGY=hybrid_rerank</code> 就是由这组对比选出。`);
+          if (visible.length === 1) {
+            const overall = metricValue(visible[0], "overall");
+            lines.push(`当前只看 <b>${STRATEGY_SHORT[visible[0]]}</b>（总体 ${fmt(overall)}）；切回「全部策略」可四策略同屏对比。`);
+          } else {
+            const best = bestStrategy("retrieval", metric);
+            if (best) {
+              lines.push(`总体最优：<b>${STRATEGY_SHORT[best.strategy]}</b>（${fmt(best.value)}）——线上默认策略 <code>RETRIEVAL_STRATEGY=hybrid_rerank</code> 就是由这组对比选出。`);
+            }
           }
         }
         box.innerHTML = lines.map((line) => `<p><span class="hint-title">读图</span>${line}</p>`).join("");
@@ -854,6 +887,8 @@
           }
           if (rerender) {
             renderStrategies();
+            renderMetricToggle();
+            renderStrategyToggle();
             renderLegend();
             renderChart();
             renderChartHint();
