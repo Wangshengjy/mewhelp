@@ -55,6 +55,51 @@ def test_judge_parses_flat_fields_from_model_json():
     assert verdict == VERDICT
 
 
+class FakeRateLimitError(Exception):
+    """类名含 RateLimit，模拟 openai 限流异常（invoke_with_retry 按类名关键字识别）。"""
+
+
+def test_judge_retries_rate_limit_then_succeeds(monkeypatch):
+    monkeypatch.setattr(judge_module.time, "sleep", lambda _seconds: None)
+    calls = {"count": 0}
+
+    def flaky_model_fn(messages, temperature=0.0):
+        calls["count"] += 1
+        if calls["count"] <= 2:
+            raise FakeRateLimitError("429")
+        return FakeResponse(json.dumps(VERDICT, ensure_ascii=False))
+
+    verdict = judge_module.judge(flaky_model_fn, "q", ["p"], ["e"], "a")
+    assert verdict == VERDICT
+    assert calls["count"] == 3, "前两次限流必须重试，第三次成功"
+
+
+def test_judge_does_not_retry_non_transient_errors(monkeypatch):
+    monkeypatch.setattr(judge_module.time, "sleep", lambda _seconds: None)
+    calls = {"count": 0}
+
+    def broken_model_fn(messages, temperature=0.0):
+        calls["count"] += 1
+        raise RuntimeError("bad request")
+
+    verdict = judge_module.judge(broken_model_fn, "q", ["p"], ["e"], "a")
+    assert verdict is None
+    assert calls["count"] == 1, "非瞬时错误不重试，直接失败"
+
+
+def test_judge_gives_up_after_max_retries(monkeypatch):
+    monkeypatch.setattr(judge_module.time, "sleep", lambda _seconds: None)
+    calls = {"count": 0}
+
+    def always_limited(messages, temperature=0.0):
+        calls["count"] += 1
+        raise FakeRateLimitError("429")
+
+    verdict = judge_module.judge(always_limited, "q", ["p"], ["e"], "a")
+    assert verdict is None
+    assert calls["count"] == judge_module.MAX_ATTEMPTS, "持续限流应重试满上限后放弃"
+
+
 def test_judge_tolerates_markdown_fences():
     fenced = "```json\n" + json.dumps(VERDICT, ensure_ascii=False) + "\n```"
     verdict = judge_module.judge(make_model_fn(fenced), "q", ["p"], ["e"], "a")

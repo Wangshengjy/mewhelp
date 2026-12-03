@@ -8,10 +8,46 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import re
+import time
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+# 限流/超时/连接类瞬时错误按指数退避重试（评估跑批 4 线程并发，上游 RPM 有限）。
+# 异常类型按类名关键字识别，避免绑定特定 SDK 版本的异常层级。
+TRANSIENT_EXC_KEYWORDS = ("RateLimit", "Timeout", "Connection")
+MAX_ATTEMPTS = 5
+BASE_DELAY = 2.0
+DELAY_CAP = 30.0
+
+
+def _is_transient(exc: Exception) -> bool:
+    name = type(exc).__name__
+    return any(keyword in name for keyword in TRANSIENT_EXC_KEYWORDS)
+
+
+def invoke_with_retry(model_fn, messages, *, temperature: float = 0.0, max_attempts: int = MAX_ATTEMPTS):
+    """带指数退避的模型调用：瞬时错误重试，其余异常与最终失败原样抛出。
+
+    退避序列 2/4/8/16s（封顶 30s）加抖动，避免 4 线程同步重试再次撞限流。
+    """
+    for attempt in range(max_attempts):
+        try:
+            return model_fn(messages, temperature=temperature)
+        except Exception as exc:
+            if attempt == max_attempts - 1 or not _is_transient(exc):
+                raise
+            delay = min(BASE_DELAY * (2**attempt), DELAY_CAP) + random.uniform(0, 1)
+            logger.warning(
+                "eval call transient %s; retry %s/%s in %.1fs",
+                type(exc).__name__,
+                attempt + 1,
+                max_attempts - 1,
+                delay,
+            )
+            time.sleep(delay)
 
 RAG_ANSWER_SYSTEM = (
     "你是 MewHelp 电商平台客服。只依据给定的知识证据回答用户问题。\n"
@@ -114,7 +150,9 @@ def judge(model_fn, query: str, expect_points: list[str], evidence_texts: list[s
     try:
         from langchain_core.messages import HumanMessage, SystemMessage
 
-        response = model_fn([SystemMessage(content=JUDGE_SYSTEM), HumanMessage(content=human)], temperature=0.0)
+        response = invoke_with_retry(
+            model_fn, [SystemMessage(content=JUDGE_SYSTEM), HumanMessage(content=human)]
+        )
     except Exception as exc:
         logger.warning("judge call failed (%s)", type(exc).__name__)
         return None
@@ -154,12 +192,12 @@ def _answer_with(model_fn, system_prompt: str, query: str, evidence_texts: list[
     from langchain_core.messages import HumanMessage, SystemMessage
 
     evidence = "\n".join(f"[{index + 1}] {text}" for index, text in enumerate(evidence_texts)) or "(无证据)"
-    response = model_fn(
+    response = invoke_with_retry(
+        model_fn,
         [
             SystemMessage(content=system_prompt),
             HumanMessage(content=f"用户问题:{query}\n\n知识证据:\n{evidence}"),
         ],
-        temperature=0.0,
     )
     content = getattr(response, "content", "")
     if isinstance(content, list):
