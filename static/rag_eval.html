@@ -174,6 +174,7 @@
       <p class="sub">每轮评估跑完自动存一份精简快照（不含个案文本），这里按轮画折线——改完知识库重跑一轮，看指标是涨是跌。
         没有历史轮次时先重跑一次作为基线。</p>
       <div class="metric-toggle" id="hist-metric-toggle"></div>
+      <div class="metric-toggle" id="hist-strategy-toggle"></div>
       <div class="legend" id="hist-legend"></div>
       <div class="chart-box" id="hist-chart-box"></div>
       <div class="hint-box" id="hist-hint"></div>
@@ -224,6 +225,7 @@
       let chartStrategy = "all";
       let history = [];
       let histMetric = "mrr";
+      let histStrategy = "all";
 
       const HIST_METRICS = [
         { key: "mrr", label: "MRR" },
@@ -608,6 +610,11 @@
         return point.strategies[strategy]?.[histMetric] ?? null;
       }
 
+      function histVisibleStrategies() {
+        const all = strategyList();
+        return histStrategy === "all" || !all.includes(histStrategy) ? all : [histStrategy];
+      }
+
       function renderHistToggle() {
         const box = document.querySelector("#hist-metric-toggle");
         box.innerHTML = HIST_METRICS.map((m) =>
@@ -620,13 +627,25 @@
             renderHistory();
           });
         });
+        const sbox = document.querySelector("#hist-strategy-toggle");
+        const options = [["all", "全部策略"]].concat(strategyList().map((s) => [s, STRATEGY_SHORT[s] || s]));
+        sbox.innerHTML = options.map(([key, label]) =>
+          `<button class="mtab${histStrategy === key ? " active" : ""}" data-strategy="${key}">${label}</button>`
+        ).join("");
+        sbox.querySelectorAll(".mtab").forEach((tab) => {
+          tab.addEventListener("click", () => {
+            histStrategy = tab.dataset.strategy;
+            renderHistToggle();
+            renderHistory();
+          });
+        });
       }
 
       function renderHistChart() {
         const box = document.querySelector("#hist-chart-box");
         const points = historyPoints();
         if (points.length === 0) { box.innerHTML = '<div class="empty">暂无数据</div>'; return; }
-        const strategies = strategyList();
+        const strategies = histVisibleStrategies();
         const W = 780, H = 300;
         const left = 46, right = 16, top = 26, bottom = 44;
         const plotW = W - left - right, plotH = H - top - bottom;
@@ -670,15 +689,33 @@
         box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="历史轮次${HIST_METRICS.find((m) => m.key === histMetric)?.label}折线图">${parts.join("")}</svg>`;
       }
 
-      function bestStrategyMrrByRound() {
-        // 每轮取「本轮最优 MRR 策略」的值，跨轮连线看整体水位
-        return historyPoints().map((p) => {
-          let best = null;
-          for (const [s, stats] of Object.entries(p.strategies)) {
-            if (typeof stats.mrr === "number" && (!best || stats.mrr > best.value)) best = { strategy: s, value: stats.mrr };
+      function trendValue(point) {
+        // Δ 与末点数值的口径：单策略=该策略当前指标；全部=各轮当前指标最优策略
+        if (histStrategy !== "all") return histMetricValue(point, histStrategy);
+        let best = null;
+        for (const s of strategyList()) {
+          const value = histMetricValue(point, s);
+          if (value === null) continue;
+          if (histMetric === "fabricated_rate") {
+            if (!best || value < best.value) best = { strategy: s, value };
+          } else if (!best || value > best.value) {
+            best = { strategy: s, value };
           }
-          return best;
-        });
+        }
+        return best ? best.value : null;
+      }
+
+      function deltaCellHtml(points, i) {
+        if (i === 0) return '<td class="num">—</td>';
+        const cur = trendValue(points[i]);
+        const prev = trendValue(points[i - 1]);
+        if (cur === null || prev === null) return '<td class="num">—</td>';
+        const delta = cur - prev;
+        const lowerBetter = histMetric === "fabricated_rate";
+        const good = lowerBetter ? delta < 0 : delta > 0;
+        const color = delta === 0 ? "var(--muted)" : good ? "var(--green)" : "var(--red)";
+        const what = histStrategy !== "all" ? STRATEGY_SHORT[histStrategy] : "最优";
+        return `<td class="num" style="color:${color}">${delta >= 0 ? "↑" : "↓"}${Math.abs(delta).toFixed(3)}</td>`;
       }
 
       function renderHistHint() {
@@ -688,18 +725,27 @@
           box.innerHTML = '<p><span class="hint-title">读图</span>还没有历史快照——历史从下一次「就地重跑评估」开始记录，跑完即可在这里看涨跌。</p>';
           return;
         }
-        const bests = bestStrategyMrrByRound();
-        const last = bests[bests.length - 1];
-        const prev = bests[bests.length - 2];
+        const metricLabel = HIST_METRICS.find((m) => m.key === histMetric)?.label || histMetric;
         const lines = [];
-        if (last && prev) {
-          const delta = last.value - prev.value;
-          const arrow = delta >= 0 ? "↑" : "↓";
-          const dir = delta >= 0 ? "提升" : "回落";
-          lines.push(`最近一轮相比上一轮：最优策略（${STRATEGY_SHORT[last.strategy] || last.strategy}）MRR <b>${arrow} ${Math.abs(delta).toFixed(3)}</b>（${dir}），当前 ${fmt(last.value)}。`);
+        if (points.length >= 2) {
+          const cur = trendValue(points[points.length - 1]);
+          const prev = trendValue(points[points.length - 2]);
+          if (cur !== null && prev !== null) {
+            const delta = cur - prev;
+            const lowerBetter = histMetric === "fabricated_rate";
+            const dirWord = delta === 0 ? "持平" : (delta >= 0 ? "上升" : "下降");
+            const good = delta === 0 ? null : (lowerBetter ? delta < 0 : delta > 0);
+            const judge = good === null ? "" : good ? "（好事）" : "（回落，检查最近改动）";
+            const scope = histStrategy !== "all" ? STRATEGY_SHORT[histStrategy] : "最优策略";
+            lines.push(`最近一轮相比上一轮：${scope}${metricLabel} <b>${delta >= 0 ? "+" : ""}${delta.toFixed(3)}</b>（${dirWord}${judge}），当前 ${fmt(cur)}。`);
+          }
         }
         if (histMetric === "fabricated_rate") lines.push("注意：编造率<b>越低越好</b>，折线向下是好事；MRR/Recall 越高越好。");
-        lines.push(`共 ${points.length} 个数据点（含本轮）。改库/改切块后重跑一轮，看这条线有没有被改坏。`);
+        if (histStrategy !== "all") {
+          lines.push(`当前只看 <b>${STRATEGY_SHORT[histStrategy]}</b> 一条线（共 ${points.length} 轮）；切回「全部策略」可四线同屏对比。`);
+        } else {
+          lines.push(`共 ${points.length} 个数据点（含本轮）。改库/改切块后重跑一轮，看这条线有没有被改坏。`);
+        }
         box.innerHTML = lines.map((line) => `<p><span class="hint-title">读图</span>${line}</p>`).join("");
       }
 
@@ -707,24 +753,18 @@
         const box = document.querySelector("#hist-table");
         const points = historyPoints();
         if (points.length === 0) { box.innerHTML = ""; return; }
-        const strategies = strategyList();
+        const strategies = histVisibleStrategies();
+        const metricLabel = HIST_METRICS.find((m) => m.key === histMetric)?.label || histMetric;
+        const deltaHead = histStrategy !== "all"
+          ? `Δ ${STRATEGY_SHORT[histStrategy]}<br>${metricLabel}`
+          : `Δ 最优<br>${metricLabel}`;
         const rows = points.map((p, i) => {
           const cells = strategies.map((s) => `<td class="num">${fmt(histMetricValue(p, s))}</td>`).join("");
-          let deltaCell = '<td class="num">—</td>';
-          if (i > 0) {
-            const cur = bestStrategyMrrByRound()[i];
-            const prev = bestStrategyMrrByRound()[i - 1];
-            if (cur && prev) {
-              const delta = cur.value - prev.value;
-              const color = delta >= 0 ? "var(--green)" : "var(--red)";
-              deltaCell = `<td class="num" style="color:${color}">${delta >= 0 ? "↑" : "↓"}${Math.abs(delta).toFixed(3)}</td>`;
-            }
-          }
-          return `<tr><td>${p.fullTime || p.label}</td>${cells}${deltaCell}</tr>`;
+          return `<tr><td>${p.fullTime || p.label}</td>${cells}${deltaCellHtml(points, i)}</tr>`;
         });
         box.innerHTML = `<table class="buckets-table"><thead><tr>
-          <th>完成时间</th>${strategies.map((s) => `<th class="num">${HIST_METRICS.find((m) => m.key === histMetric)?.label}<br>${STRATEGY_SHORT[s] || s}</th>`).join("")}
-          <th class="num">Δ 最优 MRR</th>
+          <th>完成时间</th>${strategies.map((s) => `<th class="num">${metricLabel}<br>${STRATEGY_SHORT[s] || s}</th>`).join("")}
+          <th class="num">${deltaHead}</th>
         </tr></thead><tbody>${rows.join("")}</tbody></table>`;
       }
 
@@ -733,7 +773,7 @@
         if (!report) { card.hidden = true; return; }
         card.hidden = false;
         renderHistToggle();
-        document.querySelector("#hist-legend").innerHTML = strategyList().map((s) =>
+        document.querySelector("#hist-legend").innerHTML = histVisibleStrategies().map((s) =>
           `<span class="key"><span class="dot" style="background:${STRATEGY_COLOR[s] || "#999"}"></span>${STRATEGY_SHORT[s] || s}</span>`
         ).join("");
         renderHistChart();
