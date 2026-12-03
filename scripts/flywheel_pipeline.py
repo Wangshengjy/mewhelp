@@ -1,4 +1,4 @@
-﻿"""ch09 · 飞轮批处理:知识缺口流水线(问题池 → 标准化查重 → 待审队列)。
+"""ch09 · 飞轮批处理:知识缺口流水线(问题池 → 标准化查重 → 待审队列)。
 
 用法:python -m scripts.flywheel_pipeline [--limit 50]
     PYTHONPATH=.(Windows 用 $env:PYTHONPATH="." 或本仓库约定 python -m)

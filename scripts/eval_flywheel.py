@@ -1,4 +1,4 @@
-﻿"""ch09 · 自动化评估流水线:eval_runs 表 + 两轮趋势对比。
+"""ch09 · 自动化评估流水线:eval_runs 表 + 两轮趋势对比。
 
 两轮来源(课程定稿:复用既有评估产物 + 新跑一轮):
   --import-existing data/ch04/reports/rag_eval.json

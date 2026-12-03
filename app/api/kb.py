@@ -159,20 +159,20 @@ def kb_staging(request: Request, status: str | None = None) -> dict:
         else:
             rows = staging_repository.list_staging(session)
         counts = staging_repository.staging_stats(session)
-    return {
-        "counts": counts,
-        "rows": [
-            {
-                "id": row.id,
-                "batch_no": row.batch_no,
-                "source_ref": row.source_ref,
-                "question": row.question,
-                "answer": row.answer,
-                "status": row.status,
-            }
-            for row in rows
-        ],
-    }
+        rows_out = []
+        for row in rows:
+            rows_out.append(
+                {
+                    "id": row.id,
+                    "batch_no": row.batch_no,
+                    "source_ref": row.source_ref,
+                    "question": row.question,
+                    "answer": row.answer,
+                    "status": row.status,
+                    "suggestion": kb_pipeline.triage_staging_suggestion(row.question, row.answer),
+                }
+            )
+    return {"counts": counts, "rows": rows_out}
 
 
 @router.post("/staging/approve")

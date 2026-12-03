@@ -520,6 +520,33 @@ def parse_parallel_qa(raw_text: str) -> tuple[list[str], list[str]]:
     return questions, answers
 
 
+_STAGING_ORDER_REF_RE = re.compile(r"订单号?\s*[:：]?\s*[A-Za-z]*\d{2,}|运单号|物流单号|快递单号")
+_STAGING_TRACKING_RE = re.compile(r"物流|快递|配送|揽收|发货|到货|送达|到哪|催单|退款进度|退款到账")
+_STAGING_POLICY_RE = re.compile(
+    r"政策|规则|规定|流程|条件|标准|运费|包邮|保修|时效|赔付|赔偿|补偿|几天|多久|多少天|"
+    r"是否支持|如何申请|怎么申请|如何处理|怎么处理|什么情况|哪些情况|说明|发票"
+)
+
+
+def triage_staging_suggestion(question: str, answer: str) -> str:
+    """审核分诊建议：adopt（政策知识）/ discard（订单物流专例）/ uncertain（需人工判断）。
+
+    规则保守：含具体订单号/运单号 → discard；含物流追踪词但全文无政策词 → discard；
+    含政策/时效/赔付类词（问法或答案）→ adopt；其余 → uncertain。只作分组建议，
+    采纳与否仍由人工在 /kb 页决定。
+    """
+    text = f"{question}\n{answer}"
+    if _STAGING_ORDER_REF_RE.search(text):
+        return "discard"
+    has_tracking = bool(_STAGING_TRACKING_RE.search(text))
+    has_policy = bool(_STAGING_POLICY_RE.search(text))
+    if has_tracking and not has_policy:
+        return "discard"
+    if has_policy:
+        return "adopt"
+    return "uncertain"
+
+
 def mine_conversations(
     session_factory: Callable[[], Session],
     settings: Settings,

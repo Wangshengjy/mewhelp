@@ -521,11 +521,30 @@ def test_staging_listing_groups_rows_and_counts(test_app, client):
     rows = {row["id"]: row for row in data["rows"]}
     assert rows[kept_id]["status"] == "kept"
     assert all(
-        set(row) == {"id", "batch_no", "source_ref", "question", "answer", "status"} for row in data["rows"]
+        set(row) == {"id", "batch_no", "source_ref", "question", "answer", "status", "suggestion"}
+        for row in data["rows"]
     )
 
     filtered = client.get("/api/kb/staging", params={"status": "kept"}).json()
     assert [row["id"] for row in filtered["rows"]] == [kept_id]
+
+
+def test_staging_triage_suggestion_groups_by_reusability(test_app, client):
+    from app.kb.pipeline import triage_staging_suggestion
+
+    # 政策/规则类 → 建议采纳
+    assert triage_staging_suggestion("退货政策是什么", "7 天内可退货，以平台售后规则为准。") == "adopt"
+    assert triage_staging_suggestion("发票可以开吗", "可以，支持电子发票。") == "adopt"
+    # 48 小时未揽收：有物流词但答案讲赔付 → 政策知识，采纳
+    assert triage_staging_suggestion("48小时未揽收怎么处理", "核实超时后按平台规则赔付。") == "adopt"
+    # 具体订单号/物流专例 → 建议弃用
+    assert triage_staging_suggestion("订单1001到哪了", "您的订单已发货，正在配送途中。") == "discard"
+    assert triage_staging_suggestion("帮我查下物流", "运单号 SF123，预计明天送达。") == "discard"
+    # 语义不明显 → 需人工判断
+    assert triage_staging_suggestion("你们是正品吗", "是正品。") == "uncertain"
+
+    response = client.get("/api/kb/staging").json()
+    assert all(row["suggestion"] in {"adopt", "discard", "uncertain"} for row in response["rows"])
 
 
 def test_staging_approve_persists_mined_chunk_and_marks_approved(test_app, client):

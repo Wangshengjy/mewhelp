@@ -1,4 +1,4 @@
-﻿"""ch09 · 飞轮样例验证:10 条代表性原话真模型过 normalize_and_match,
+"""ch09 · 飞轮样例验证:10 条代表性原话真模型过 normalize_and_match,
 校验标准化质量与查重归并正确性(mock 单测覆盖不了的真实语义路径)。
 
 用法:python -m scripts.validate_flywheel_samples

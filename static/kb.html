@@ -160,6 +160,23 @@
 
     .doc-list, .chunk-list, .result-list, .staging-list { display: grid; gap: 10px; margin-top: 10px; }
 
+    .stg-group { margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; overflow: hidden; }
+    .stg-head {
+      display: flex; align-items: center; gap: 8px;
+      padding: 9px 14px; cursor: pointer; user-select: none;
+      background: #fbfcfe; border-bottom: 1px solid transparent;
+      font-size: 13px; font-weight: 600;
+    }
+    .stg-group.open .stg-head { border-bottom-color: var(--line); }
+    .stg-head .arrow { transition: transform .15s ease; color: var(--muted); font-size: 11px; }
+    .stg-group:not(.open) .stg-head .arrow { transform: rotate(-90deg); }
+    .stg-body { display: none; padding: 10px 12px; }
+    .stg-group.open .stg-body { display: grid; gap: 10px; }
+    .stg-tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; }
+    .stg-tag.adopt { background: #e6f7f0; color: #1f8f66; }
+    .stg-tag.discard { background: #fdeef0; color: var(--red); }
+    .stg-tag.uncertain { background: #fdf3e2; color: #a86a12; }
+
     .doc-item, .chunk-item, .result-item, .staging-item {
       padding: 12px 14px;
       border: 1px solid var(--line);
@@ -440,21 +457,51 @@
   const STATUS_LABELS = { extracted: '待去重', kept: '待审核', discarded: '去重丢弃', rejected: '已弃用', approved: '已采纳' };
 
   $('btn-staging').addEventListener('click', refreshStaging);
+  const STG_GROUPS = [
+    { key: 'adopt', label: '建议采纳', hint: '政策/时效/规则类，可复用', open: true },
+    { key: 'uncertain', label: '需人工判断', hint: '语义不明显，逐条看', open: true },
+    { key: 'discard', label: '建议弃用', hint: '订单号/物流专例，不可复用', open: false }
+  ];
+  const STG_TAG_LABEL = { adopt: '建议采纳', uncertain: '需人工判断', discard: '建议弃用' };
+  $('staging-list').addEventListener('click', (ev) => {
+    const head = ev.target.closest('.stg-head');
+    if (head) head.parentElement.classList.toggle('open');
+  });
   async function refreshStaging() {
     try {
       const data = await api('/api/kb/staging');
       $('staging-counts').innerHTML = Object.entries(data.counts)
         .map(([status, count]) => `<span class="pill">${STATUS_LABELS[status] || status} · ${count}</span>`).join('');
-      $('staging-list').innerHTML = data.rows.map((row) => `
-        <div class="staging-item">
-          <div class="meta">#${row.id} · ${STATUS_LABELS[row.status] || row.status} · 批次 ${row.batch_no}</div>
-          <p class="answer"><b>问：</b>${row.question}<br><b>答：</b>${row.answer}</p>
-          ${row.status === 'kept' ? `
-            <div class="row" style="margin-top:8px">
-              <button class="btn small" onclick="decide(${row.id}, 'approve')">采纳入库</button>
-              <button class="btn danger small" onclick="decide(${row.id}, 'reject')">弃用</button>
-            </div>` : ''}
-        </div>`).join('') || '<span class="meta">暂无待审核内容</span>';
+      const groups = { adopt: [], uncertain: [], discard: [] };
+      (data.rows || []).forEach((row) => groups[row.suggestion in groups ? row.suggestion : 'uncertain'].push(row));
+      const kept = Object.values(groups).flat().filter((row) => row.status === 'kept').length;
+      $('staging-list').innerHTML = STG_GROUPS.map((group) => {
+        const rows = groups[group.key];
+        if (!rows.length) return '';
+        return `
+        <div class="stg-group ${group.open ? 'open' : ''}" data-group="${group.key}">
+          <div class="stg-head">
+            <span class="arrow">▼</span>
+            <span>${group.label} · ${rows.length}</span>
+            <span class="meta" style="font-weight:400">${group.hint}</span>
+            <span style="flex:1"></span>
+            <span class="meta">kept ${rows.filter((r) => r.status === 'kept').length}</span>
+          </div>
+          <div class="stg-body">
+            ${rows.map((row) => `
+            <div class="staging-item">
+              <div class="meta">#${row.id} · <span class="stg-tag ${row.suggestion}">${STG_TAG_LABEL[row.suggestion] || '需人工判断'}</span> · ${STATUS_LABELS[row.status] || row.status} · 批次 ${row.batch_no}</div>
+              <p class="answer"><b>问：</b>${row.question}<br><b>答：</b>${row.answer}</p>
+              ${row.status === 'kept' ? `
+              <div class="row" style="margin-top:8px">
+                <button class="btn small" onclick="decide(${row.id}, 'approve')">采纳入库</button>
+                <button class="btn danger small" onclick="decide(${row.id}, 'reject')">弃用</button>
+              </div>` : ''}
+            </div>`).join('')}
+          </div>
+        </div>`;
+      }).join('') || '<span class="meta">暂无待审核内容</span>';
+      if (!kept) setMsg('entry-msg', 'info', '全部审核完毕，没有 kept 状态的暂存行了。');
     } catch (err) { setMsg('entry-msg', 'err', '暂存列表加载失败：' + err.message); }
   }
 
