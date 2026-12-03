@@ -716,6 +716,61 @@ def reject_staging_row(session_factory: Callable[[], Session], row_id: int) -> d
         return {"staging_id": row.id, "status": staging_repository.STATUS_REJECTED, "message": "已弃用（留痕不删）"}
 
 
+def unapprove_staging_row(
+    session_factory: Callable[[], Session],
+    settings: Settings,
+    row_id: int,
+    *,
+    store: MilvusStore | None = None,
+) -> dict:
+    """撤回一条 approved 暂存行：回退 kept，并删除当初采纳写入的知识块与向量。
+
+    采纳时会以 qa 指纹（question+answer）写入 category=历史对话挖掘 的块；撤回按同
+    一指纹定位该块：DB 行删除；若已向量化（vector_id 存在）同步删 Milvus 向量，
+    保证 done 计数与集合条数不出现幽灵差异。撤回后行状态回 kept，可重新采纳或弃用。
+    """
+    with session_factory() as session:
+        row = staging_repository.get_staging_row(session, row_id)
+        if row is None:
+            raise LookupError(f"暂存行 {row_id} 不存在")
+        if row.status != staging_repository.STATUS_APPROVED:
+            raise StagingConflict(f"仅 approved 状态可撤回（当前状态：{row.status}）")
+        fingerprint = knowledge_repository.qa_fingerprint(row.question, row.answer)
+        removed_chunk_id: int | None = None
+        removed_vector_ids: list[int] = []
+        for chunk in session.scalars(select(KnowledgeChunk)).all():
+            if chunk.category != MINED_CATEGORY:
+                continue
+            if knowledge_repository.qa_fingerprint(chunk.questions, chunk.answer) != fingerprint:
+                continue
+            removed_chunk_id = chunk.id
+            if chunk.vector_id:
+                try:
+                    removed_vector_ids.append(int(chunk.vector_id))
+                except ValueError:
+                    logger.warning("unapprove: chunk %s has malformed vector_id %r", chunk.id, chunk.vector_id)
+            session.delete(chunk)
+            break
+        row.status = staging_repository.STATUS_KEPT
+        session.commit()
+
+    removed_vector = False
+    if removed_vector_ids:
+        store = store or MilvusStore(settings.milvus_uri)
+        try:
+            store.delete(removed_vector_ids)
+            removed_vector = True
+        except Exception as exc:
+            logger.warning("unapprove could not clear Milvus vectors (%s)", type(exc).__name__)
+    return {
+        "staging_id": row.id,
+        "status": staging_repository.STATUS_KEPT,
+        "chunk_id": removed_chunk_id,
+        "removed_vector": removed_vector,
+        "message": "已撤回为待审核" + ("，并已删除对应知识块与向量" if removed_chunk_id else "（原采纳未入库，无需删块）"),
+    }
+
+
 # ---------------------------------------------------------------------------
 # 手工录入（POST /api/kb/entries 共用）
 # ---------------------------------------------------------------------------

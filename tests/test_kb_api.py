@@ -605,6 +605,44 @@ def test_staging_reject_marks_rejected_and_keeps_trace(test_app, client):
     assert row.status == "rejected", "留痕不删"
 
 
+def test_staging_unapprove_reverts_row_and_deletes_chunk(test_app, client):
+    row_id = seed_staging(test_app, "发票可以开吗", "可以，支持电子发票。", status=staging_repository.STATUS_KEPT)
+
+    approved = client.post("/api/kb/staging/approve", json={"id": row_id})
+    assert approved.status_code == 200
+    chunk_id = approved.json()["chunk_id"]
+
+    unapproved = client.post("/api/kb/staging/unapprove", json={"id": row_id})
+    assert unapproved.status_code == 200
+    data = unapproved.json()
+    assert data["status"] == "kept"
+    assert data["chunk_id"] == chunk_id
+    assert data["removed_vector"] is False, "块还是 pending 无向量，不应触碰 Milvus"
+
+    with test_app.state.session_factory() as session:
+        assert session.get(KnowledgeChunk, chunk_id) is None, "撤回必须删除采纳时写入的知识块"
+        assert staging_repository.get_staging_row(session, row_id).status == "kept"
+
+    repeated = client.post("/api/kb/staging/unapprove", json={"id": row_id})
+    assert repeated.status_code == 409, "仅 approved 状态可撤回"
+
+    # 撤回后状态机回到 kept：可重新采纳（再撤回）也可弃用
+    again = client.post("/api/kb/staging/approve", json={"id": row_id})
+    assert again.status_code == 200
+
+    unapproved_again = client.post("/api/kb/staging/unapprove", json={"id": row_id})
+    assert unapproved_again.status_code == 200, "重新采纳后仍可再次撤回"
+
+    with test_app.state.session_factory() as session:
+        assert session.get(KnowledgeChunk, again.json()["chunk_id"]) is None, "二次撤回同样删除知识块"
+
+    rejected = client.post("/api/kb/staging/reject", json={"id": row_id})
+    assert rejected.status_code == 200
+
+    missing = client.post("/api/kb/staging/unapprove", json={"id": 9999})
+    assert missing.status_code == 404
+
+
 def test_approve_rejects_duplicate_corpus_entry(test_app, client):
     first_id = seed_staging(test_app, "发票可以开吗", "可以，支持电子发票。", status=staging_repository.STATUS_KEPT)
     approved = client.post("/api/kb/staging/approve", json={"id": first_id})

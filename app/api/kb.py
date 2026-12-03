@@ -200,3 +200,15 @@ def kb_staging_reject(payload: KbStagingActionRequest, request: Request) -> dict
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except kb_pipeline.StagingConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/staging/unapprove")
+def kb_staging_unapprove(payload: KbStagingActionRequest, request: Request) -> dict:
+    """撤回一条 approved 暂存行：回退 kept 并删除采纳时写入的知识块与向量。"""
+    session_factory: Callable[[], Session] = request.app.state.session_factory
+    try:
+        return kb_pipeline.unapprove_staging_row(session_factory, _settings(request), payload.id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except kb_pipeline.StagingConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc

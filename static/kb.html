@@ -146,6 +146,9 @@
     .pill.table { background: #fdf3e2; color: #a86a12; }
     .pill.warn { background: #fdeef0; color: var(--red); }
     .pill.mute { background: #eef1f6; color: var(--muted); }
+    .pill.tab { cursor: pointer; user-select: none; }
+    .pill.tab.active { background: var(--blue); color: #fff; }
+    .pill.tab.active.warn { background: var(--red); }
 
     .stat-grid { display: flex; flex-wrap: wrap; gap: 12px; }
     .stat {
@@ -276,7 +279,7 @@
 
     <section class="card">
       <h2>对话挖知识 · 人工审核</h2>
-      <p class="hint">kb_dedup 标为 kept 的问答对在此逐条采纳（写入 knowledge_chunks）或弃用（留痕）。</p>
+      <p class="hint">点上方状态药丸切换查看各状态条目；「待审核」按分诊建议分组（需人工判断排最前）。已采纳条目可撤回重审（会删除当时写入的知识块与向量）。</p>
       <div class="row" id="staging-counts"></div>
       <button class="btn ghost small" id="btn-staging" style="margin-top:8px">刷新暂存列表</button>
       <div class="staging-list" id="staging-list"></div>
@@ -457,51 +460,74 @@
   const STATUS_LABELS = { extracted: '待去重', kept: '待审核', discarded: '去重丢弃', rejected: '已弃用', approved: '已采纳' };
 
   $('btn-staging').addEventListener('click', refreshStaging);
+  // 状态页签：kept 默认；kept 页内按分诊建议折叠分组，需人工判断排最前
+  const STG_TABS = ['kept', 'approved', 'rejected', 'discarded', 'extracted'];
   const STG_GROUPS = [
+    { key: 'uncertain', label: '需人工判断', hint: '语义不明显，优先人工', open: true },
     { key: 'adopt', label: '建议采纳', hint: '政策/时效/规则类，可复用', open: true },
-    { key: 'uncertain', label: '需人工判断', hint: '语义不明显，逐条看', open: true },
     { key: 'discard', label: '建议弃用', hint: '订单号/物流专例，不可复用', open: false }
   ];
   const STG_TAG_LABEL = { adopt: '建议采纳', uncertain: '需人工判断', discard: '建议弃用' };
+  let stgTab = 'kept';
+  $('staging-counts').addEventListener('click', (ev) => {
+    const pill = ev.target.closest('.pill.tab');
+    if (!pill) return;
+    stgTab = pill.dataset.status;
+    refreshStaging();
+  });
   $('staging-list').addEventListener('click', (ev) => {
     const head = ev.target.closest('.stg-head');
     if (head) head.parentElement.classList.toggle('open');
   });
+
+  function stagingItem(row, actionsHtml) {
+    return `
+    <div class="staging-item">
+      <div class="meta">#${row.id} · <span class="stg-tag ${row.suggestion}">${STG_TAG_LABEL[row.suggestion] || '需人工判断'}</span> · ${STATUS_LABELS[row.status] || row.status} · 批次 ${row.batch_no}</div>
+      <p class="answer"><b>问：</b>${row.question}<br><b>答：</b>${row.answer}</p>
+      ${actionsHtml ? `<div class="row" style="margin-top:8px">${actionsHtml}</div>` : ''}
+    </div>`;
+  }
+
   async function refreshStaging() {
     try {
       const data = await api('/api/kb/staging');
-      $('staging-counts').innerHTML = Object.entries(data.counts)
-        .map(([status, count]) => `<span class="pill">${STATUS_LABELS[status] || status} · ${count}</span>`).join('');
-      const groups = { adopt: [], uncertain: [], discard: [] };
-      (data.rows || []).forEach((row) => groups[row.suggestion in groups ? row.suggestion : 'uncertain'].push(row));
-      const kept = Object.values(groups).flat().filter((row) => row.status === 'kept').length;
-      $('staging-list').innerHTML = STG_GROUPS.map((group) => {
-        const rows = groups[group.key];
-        if (!rows.length) return '';
-        return `
-        <div class="stg-group ${group.open ? 'open' : ''}" data-group="${group.key}">
-          <div class="stg-head">
-            <span class="arrow">▼</span>
-            <span>${group.label} · ${rows.length}</span>
-            <span class="meta" style="font-weight:400">${group.hint}</span>
-            <span style="flex:1"></span>
-            <span class="meta">kept ${rows.filter((r) => r.status === 'kept').length}</span>
-          </div>
-          <div class="stg-body">
-            ${rows.map((row) => `
-            <div class="staging-item">
-              <div class="meta">#${row.id} · <span class="stg-tag ${row.suggestion}">${STG_TAG_LABEL[row.suggestion] || '需人工判断'}</span> · ${STATUS_LABELS[row.status] || row.status} · 批次 ${row.batch_no}</div>
-              <p class="answer"><b>问：</b>${row.question}<br><b>答：</b>${row.answer}</p>
-              ${row.status === 'kept' ? `
-              <div class="row" style="margin-top:8px">
-                <button class="btn small" onclick="decide(${row.id}, 'approve')">采纳入库</button>
-                <button class="btn danger small" onclick="decide(${row.id}, 'reject')">弃用</button>
-              </div>` : ''}
-            </div>`).join('')}
-          </div>
-        </div>`;
-      }).join('') || '<span class="meta">暂无待审核内容</span>';
-      if (!kept) setMsg('entry-msg', 'info', '全部审核完毕，没有 kept 状态的暂存行了。');
+      $('staging-counts').innerHTML = STG_TABS.map((status) => {
+        const count = data.counts[status] ?? 0;
+        const warn = status === 'kept' && count > 0 ? ' warn' : '';
+        return `<span class="pill tab${warn}${status === stgTab ? ' active' : ''}" data-status="${status}">${STATUS_LABELS[status]} · ${count}</span>`;
+      }).join('');
+      const list = await api(`/api/kb/staging?status=${stgTab}`);
+      const rows = list.rows || [];
+      if (stgTab === 'kept') {
+        const groups = { adopt: [], uncertain: [], discard: [] };
+        rows.forEach((row) => groups[row.suggestion in groups ? row.suggestion : 'uncertain'].push(row));
+        const keptButtons = (row) => `<button class="btn small" onclick="decide(${row.id}, 'approve')">采纳入库</button>
+                <button class="btn danger small" onclick="decide(${row.id}, 'reject')">弃用</button>`;
+        $('staging-list').innerHTML = STG_GROUPS.map((group) => {
+          const items = groups[group.key];
+          if (!items.length) return '';
+          return `
+          <div class="stg-group ${group.open ? 'open' : ''}" data-group="${group.key}">
+            <div class="stg-head">
+              <span class="arrow">▼</span>
+              <span>${group.label} · ${items.length}</span>
+              <span class="meta" style="font-weight:400">${group.hint}</span>
+            </div>
+            <div class="stg-body">
+              ${items.map((row) => stagingItem(row, row.status === 'kept' ? keptButtons(row) : '')).join('')}
+            </div>
+          </div>`;
+        }).join('') || '<span class="meta">待审核已清空，全部处理完毕 🎉</span>';
+      } else if (stgTab === 'approved') {
+        $('staging-list').innerHTML = rows.map((row) => stagingItem(row, `
+          <button class="btn small" onclick="unapproveRow(${row.id}, false)">撤回为待审核</button>
+          <button class="btn danger small" onclick="unapproveRow(${row.id}, true)">撤回并弃用</button>`)).join('')
+          || '<span class="meta">还没有已采纳的条目</span>';
+      } else {
+        $('staging-list').innerHTML = rows.map((row) => stagingItem(row, '')).join('')
+          || `<span class="meta">暂无${STATUS_LABELS[stgTab] || stgTab}条目</span>`;
+      }
     } catch (err) { setMsg('entry-msg', 'err', '暂存列表加载失败：' + err.message); }
   }
 
@@ -516,6 +542,29 @@
       refreshStaging();
       refreshStats();
     } catch (err) { setMsg('entry-msg', 'err', err.status === 409 ? '冲突：' + err.message : '操作失败：' + err.message); }
+  }
+
+  // 撤回已采纳：回退 kept 并删除当时写入的知识块与向量；thenReject=true 再接一次弃用
+  async function unapproveRow(rowId, thenReject) {
+    try {
+      const data = await api('/api/kb/staging/unapprove', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: rowId })
+      });
+      if (thenReject) {
+        await api('/api/kb/staging/reject', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: rowId })
+        });
+        setMsg('entry-msg', 'ok', '已撤回并弃用（知识块与向量已删除）');
+      } else {
+        setMsg('entry-msg', 'ok', data.message);
+      }
+      refreshStaging();
+      refreshStats();
+    } catch (err) { setMsg('entry-msg', 'err', err.status === 409 ? '冲突：' + err.message : '撤回失败：' + err.message); }
   }
 
   const MODE_LABELS = { dense: 'dense 向量', bm25: 'bm25 关键词', hybrid: 'hybrid 融合', hybrid_rerank: 'hybrid_rerank 精排', vector: 'dense 向量' };
