@@ -168,6 +168,17 @@
       <div id="strategy-buckets"></div>
     </section>
 
+    <section class="card" id="history-card">
+      <h2>历史趋势（跨轮对比）</h2>
+      <p class="sub">每轮评估跑完自动存一份精简快照（不含个案文本），这里按轮画折线——改完知识库重跑一轮，看指标是涨是跌。
+        没有历史轮次时先重跑一次作为基线。</p>
+      <div class="metric-toggle" id="hist-metric-toggle"></div>
+      <div class="legend" id="hist-legend"></div>
+      <div class="chart-box" id="hist-chart-box"></div>
+      <div class="hint-box" id="hist-hint"></div>
+      <div id="hist-table" style="margin-top:14px"></div>
+    </section>
+
     <section class="card" id="quality-card">
       <h2>忠实度与拒答（生成段 · 靠大模型裁判）</h2>
       <p class="sub">左边圆环是库外问题的拒答率——客服「不知道就说不知道」的安全底线；右边是各策略的忠实度（1 − 编造率）。</p>
@@ -209,6 +220,14 @@
       const pageSize = 10;
       let pollTimer = null;
       let metric = "mrr";
+      let history = [];
+      let histMetric = "mrr";
+
+      const HIST_METRICS = [
+        { key: "mrr", label: "MRR" },
+        { key: "recall", label: "Recall@5" },
+        { key: "fabricated_rate", label: "编造率" },
+      ];
 
       const fmt = (value, digits = 3) =>
         value === null || value === undefined ? "—" : Number(value).toFixed(digits);
@@ -523,8 +542,173 @@
         hintBox.innerHTML = lines.map((line) => `<p><span class="hint-title">读图</span>${line}</p>`).join("");
       }
 
-      function renderRates(ledger) {
-        const box = document.querySelector("#faith-rates");
+      function roundPoint(round, isCurrent) {
+        const strategies = round.meta?.strategies || Object.keys(round.retrieval || {});
+        const time = (round.meta?.generated_at || "").replace("T", " ");
+        return {
+          label: isCurrent ? "本轮" : time.slice(5, 16),
+          fullTime: time.slice(0, 19),
+          strategies: Object.fromEntries(strategies.map((s) => {
+            const r = (round.retrieval || {})[s] || {};
+            const faith = ((round.generation || {}).faithfulness || {})[s] || {};
+            const refusal = ((round.generation || {}).refusal || {}).D_absent?.[s] || {};
+            return [s, {
+              mrr: r.mrr ?? null, recall: r.recall ?? null,
+              fabricated_rate: faith.fabricated_rate ?? null,
+              fabricated: faith.fabricated ?? null, judged: faith.judged ?? null,
+              refusal_rate: refusal.rate ?? null,
+            }];
+          })),
+        };
+      }
+
+      function historyPoints() {
+        if (!report) return [];
+        const points = history.map((round) => roundPoint(round, false));
+        const lastRoundTime = history.length ? (history[history.length - 1].meta?.generated_at || "") : "";
+        const currentTime = report.meta?.generated_at || "";
+        if (currentTime && currentTime !== lastRoundTime) points.push(roundPoint(report, true));
+        return points;
+      }
+
+      function histMetricValue(point, strategy) {
+        return point.strategies[strategy]?.[histMetric] ?? null;
+      }
+
+      function renderHistToggle() {
+        const box = document.querySelector("#hist-metric-toggle");
+        box.innerHTML = HIST_METRICS.map((m) =>
+          `<button class="mtab${histMetric === m.key ? " active" : ""}" data-metric="${m.key}">${m.label}</button>`
+        ).join("");
+        box.querySelectorAll(".mtab").forEach((tab) => {
+          tab.addEventListener("click", () => {
+            histMetric = tab.dataset.metric;
+            renderHistToggle();
+            renderHistory();
+          });
+        });
+      }
+
+      function renderHistChart() {
+        const box = document.querySelector("#hist-chart-box");
+        const points = historyPoints();
+        if (points.length === 0) { box.innerHTML = '<div class="empty">暂无数据</div>'; return; }
+        const strategies = strategyList();
+        const W = 780, H = 300;
+        const left = 46, right = 16, top = 26, bottom = 44;
+        const plotW = W - left - right, plotH = H - top - bottom;
+        const parts = [];
+        for (const v of [0, 0.25, 0.5, 0.75, 1]) {
+          const y = top + (1 - v) * plotH;
+          parts.push(`<line x1="${left}" y1="${y}" x2="${W - right}" y2="${y}" stroke="#e7ebf2" stroke-width="1"/>`);
+          parts.push(`<text x="${left - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="#78849a">${v.toFixed(2)}</text>`);
+        }
+        const n = points.length;
+        const xAt = (i) => (n === 1 ? left + plotW / 2 : left + i * (plotW / (n - 1)));
+        // 轮次刻度：点少全标，点多隔步抽稀
+        const labelStep = n <= 8 ? 1 : Math.ceil(n / 8);
+        points.forEach((p, i) => {
+          if (i % labelStep === 0 || i === n - 1) {
+            parts.push(`<text x="${xAt(i)}" y="${H - 12}" text-anchor="middle" font-size="10" fill="#78849a">${p.label}</text>`);
+          }
+        });
+        for (const s of strategies) {
+          const color = STRATEGY_COLOR[s] || "#999";
+          let seg = [];
+          const flush = () => {
+            if (seg.length > 1) parts.push(`<polyline points="${seg.join(" ")}" fill="none" stroke="${color}" stroke-width="2.4" stroke-linejoin="round"/>`);
+            seg = [];
+          };
+          points.forEach((p, i) => {
+            const value = histMetricValue(p, s);
+            if (value === null) { flush(); return; }
+            seg.push(`${xAt(i).toFixed(1)},${(top + (1 - value) * plotH).toFixed(1)}`);
+          });
+          flush();
+          points.forEach((p, i) => {
+            const value = histMetricValue(p, s);
+            if (value === null) return;
+            parts.push(`<circle cx="${xAt(i).toFixed(1)}" cy="${(top + (1 - value) * plotH).toFixed(1)}" r="3.5" fill="${color}"/>`);
+            if (i === n - 1) {
+              parts.push(`<text x="${xAt(i).toFixed(1)}" y="${(top + (1 - value) * plotH - 8).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="${color}">${value.toFixed(2)}</text>`);
+            }
+          });
+        }
+        box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="历史轮次${HIST_METRICS.find((m) => m.key === histMetric)?.label}折线图">${parts.join("")}</svg>`;
+      }
+
+      function bestStrategyMrrByRound() {
+        // 每轮取「本轮最优 MRR 策略」的值，跨轮连线看整体水位
+        return historyPoints().map((p) => {
+          let best = null;
+          for (const [s, stats] of Object.entries(p.strategies)) {
+            if (typeof stats.mrr === "number" && (!best || stats.mrr > best.value)) best = { strategy: s, value: stats.mrr };
+          }
+          return best;
+        });
+      }
+
+      function renderHistHint() {
+        const box = document.querySelector("#hist-hint");
+        const points = historyPoints();
+        if (!report || points.length === 0) {
+          box.innerHTML = '<p><span class="hint-title">读图</span>还没有历史快照——历史从下一次「就地重跑评估」开始记录，跑完即可在这里看涨跌。</p>';
+          return;
+        }
+        const bests = bestStrategyMrrByRound();
+        const last = bests[bests.length - 1];
+        const prev = bests[bests.length - 2];
+        const lines = [];
+        if (last && prev) {
+          const delta = last.value - prev.value;
+          const arrow = delta >= 0 ? "↑" : "↓";
+          const dir = delta >= 0 ? "提升" : "回落";
+          lines.push(`最近一轮相比上一轮：最优策略（${STRATEGY_SHORT[last.strategy] || last.strategy}）MRR <b>${arrow} ${Math.abs(delta).toFixed(3)}</b>（${dir}），当前 ${fmt(last.value)}。`);
+        }
+        if (histMetric === "fabricated_rate") lines.push("注意：编造率<b>越低越好</b>，折线向下是好事；MRR/Recall 越高越好。");
+        lines.push(`共 ${points.length} 个数据点（含本轮）。改库/改切块后重跑一轮，看这条线有没有被改坏。`);
+        box.innerHTML = lines.map((line) => `<p><span class="hint-title">读图</span>${line}</p>`).join("");
+      }
+
+      function renderHistTable() {
+        const box = document.querySelector("#hist-table");
+        const points = historyPoints();
+        if (points.length === 0) { box.innerHTML = ""; return; }
+        const strategies = strategyList();
+        const rows = points.map((p, i) => {
+          const cells = strategies.map((s) => `<td class="num">${fmt(histMetricValue(p, s))}</td>`).join("");
+          let deltaCell = '<td class="num">—</td>';
+          if (i > 0) {
+            const cur = bestStrategyMrrByRound()[i];
+            const prev = bestStrategyMrrByRound()[i - 1];
+            if (cur && prev) {
+              const delta = cur.value - prev.value;
+              const color = delta >= 0 ? "var(--green)" : "var(--red)";
+              deltaCell = `<td class="num" style="color:${color}">${delta >= 0 ? "↑" : "↓"}${Math.abs(delta).toFixed(3)}</td>`;
+            }
+          }
+          return `<tr><td>${p.fullTime || p.label}</td>${cells}${deltaCell}</tr>`;
+        });
+        box.innerHTML = `<table class="buckets-table"><thead><tr>
+          <th>完成时间</th>${strategies.map((s) => `<th class="num">${HIST_METRICS.find((m) => m.key === histMetric)?.label}<br>${STRATEGY_SHORT[s] || s}</th>`).join("")}
+          <th class="num">Δ 最优 MRR</th>
+        </tr></thead><tbody>${rows.join("")}</tbody></table>`;
+      }
+
+      function renderHistory() {
+        const card = document.querySelector("#history-card");
+        if (!report) { card.hidden = true; return; }
+        card.hidden = false;
+        renderHistToggle();
+        document.querySelector("#hist-legend").innerHTML = strategyList().map((s) =>
+          `<span class="key"><span class="dot" style="background:${STRATEGY_COLOR[s] || "#999"}"></span>${STRATEGY_SHORT[s] || s}</span>`
+        ).join("");
+        renderHistChart();
+        renderHistHint();
+        renderHistTable();
+      }
+
+      function renderRates(ledger) {        const box = document.querySelector("#faith-rates");
         const counts = ledger.status_counts || {};
         const judged = (report?.generation?.faithfulness) || {};
         const totalJudged = Object.values(judged).reduce((sum, s) => sum + (s.judged || 0), 0);
@@ -662,15 +846,23 @@
         try {
           report = await api("/api/rag-eval/report");
           renderMeta(report.meta);
+          try {
+            const hist = await api("/api/rag-eval/history");
+            history = hist.rounds || [];
+          } catch (_) {
+            history = [];
+          }
           if (rerender) {
             renderStrategies();
             renderLegend();
             renderChart();
             renderChartHint();
             renderQuality();
+            renderHistory();
           }
         } catch (error) {
           report = null;
+          history = [];
           renderMeta(null);
           if (rerender) {
             renderStrategies();
@@ -678,6 +870,7 @@
             renderChart();
             renderChartHint();
             renderQuality();
+            renderHistory();
           }
         }
         renderRates(await fetchLedgerCounts());

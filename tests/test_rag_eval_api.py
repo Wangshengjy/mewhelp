@@ -245,3 +245,55 @@ def test_search_hybrid_rerank_mode_orders_by_rerank_score(test_app, client, monk
     assert data["mode"] == "hybrid_rerank" and data["degraded"] is False
     assert [item["id"] for item in data["results"]] == [8, 7], "重排分决定顺序"
     assert [item["rerank_score"] for item in data["results"]] == [0.95, 0.4]
+
+
+# ---------------------------------------------------------------------------
+# 历史趋势（跨轮快照）
+# ---------------------------------------------------------------------------
+
+def test_history_returns_empty_rounds_before_archive(client, tmp_path, monkeypatch):
+    monkeypatch.setattr("app.api.rag_eval.HISTORY_PATH", tmp_path / "missing.jsonl")
+
+    data = client.get("/api/rag-eval/history")
+
+    assert data.status_code == 200 and data.json() == {"rounds": []}
+
+
+def test_history_reads_jsonl_ascending_and_skips_broken_lines(client, tmp_path, monkeypatch):
+    path = tmp_path / "history.jsonl"
+    rounds = [{"meta": {"generated_at": f"2026-12-0{i}T10:00:00", "questions": 300}} for i in (1, 2, 3)]
+    path.write_text(
+        json.dumps(rounds[0], ensure_ascii=False)
+        + "\n{broken line\n"
+        + json.dumps(rounds[1], ensure_ascii=False)
+        + "\n"
+        + json.dumps(rounds[2], ensure_ascii=False),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("app.api.rag_eval.HISTORY_PATH", path)
+
+    body = client.get("/api/rag-eval/history").json()
+
+    assert [r["meta"]["generated_at"] for r in body["rounds"]] == [r["meta"]["generated_at"] for r in rounds]
+
+
+def test_append_history_snapshot_strips_cases_and_errors(tmp_path, monkeypatch):
+    from scripts.eval_rag import append_history_snapshot
+
+    monkeypatch.setattr("scripts.eval_rag.HISTORY_PATH", tmp_path / "history.jsonl")
+    report = {
+        "meta": {"generated_at": "2026-12-03T12:00:00"},
+        "retrieval": {"hybrid_rerank": {"mrr": 0.7, "recall": 0.9, "buckets": {}}},
+        "evidence_coverage": {"hybrid_rerank": {"coverage": 0.8}},
+        "generation": {"faithfulness": {"hybrid_rerank": {"fabricated_rate": 0.02}}, "cases": [{"answer": "长答案"}], "errors": ["x"]},
+    }
+
+    append_history_snapshot(report)
+    append_history_snapshot(report)
+
+    lines = (tmp_path / "history.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2, "一轮一行追加"
+    snapshot = json.loads(lines[0])
+    assert snapshot["generation"]["faithfulness"]["hybrid_rerank"]["fabricated_rate"] == 0.02
+    assert "cases" not in snapshot["generation"] and "errors" not in snapshot["generation"]
+    assert snapshot["retrieval"]["hybrid_rerank"]["mrr"] == 0.7

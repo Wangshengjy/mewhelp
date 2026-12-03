@@ -38,6 +38,7 @@ GRADED_BUCKETS = ("A_policy", "B_model", "C_colloquial", "E_multi")
 STRATEGY_TAGS = {"vector": "vec", "bm25": "bm25", "hybrid": "hy", "hybrid_rerank": "hyrr"}
 EVAL_DATA = ROOT / "data" / "ch04" / "eval_questions.json"
 REPORT_DIR = ROOT / "data" / "ch04" / "reports"
+HISTORY_PATH = REPORT_DIR / "rag_eval_history.jsonl"
 
 RETRIEVAL_WORKERS = 8
 GENERATION_WORKERS = 4
@@ -323,11 +324,26 @@ def persist_cases(settings, cases: list[dict]) -> None:
 # 报告
 # ---------------------------------------------------------------------------
 
+def append_history_snapshot(report: dict) -> None:
+    """每轮评估追加一行精简快照（不含个案/答案文本），供 /rag-eval 历史趋势对比。
+
+    JSONL 一行一轮：写小不写大，历史文件不随轮数膨胀；前端把当前报告作为最后一个点拼接。
+    """
+    snapshot = {key: report[key] for key in ("meta", "retrieval", "evidence_coverage") if key in report}
+    generation = report.get("generation")
+    if generation:
+        snapshot["generation"] = {k: v for k, v in generation.items() if k not in ("cases", "errors")}
+    with HISTORY_PATH.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(snapshot, ensure_ascii=False) + "\n")
+    _log(f"  历史快照已追加 {HISTORY_PATH}")
+
+
 def write_report(meta: dict, retrieval: dict, coverage: dict, generation: dict | None) -> None:
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     report = {"meta": meta, "retrieval": retrieval, "evidence_coverage": coverage, "generation": generation}
     report_path = REPORT_DIR / "rag_eval.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    append_history_snapshot(report)
     txt_path = REPORT_DIR / "rag_eval.txt"
     txt_path.write_text("\n".join(_LOG_LINES) + "\n", encoding="utf-8")
     _log(f"  报告已写入 {report_path}")

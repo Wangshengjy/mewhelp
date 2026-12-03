@@ -21,6 +21,7 @@ router = APIRouter(prefix="/api/rag-eval", tags=["rag-eval"])
 
 ROOT = Path(__file__).resolve().parents[2]
 REPORT_PATH = ROOT / "data" / "ch04" / "reports" / "rag_eval.json"
+HISTORY_PATH = ROOT / "data" / "ch04" / "reports" / "rag_eval_history.jsonl"
 PAGE_PATH = ROOT / "static" / "rag_eval.html"
 
 # 就地重跑：单进程内只允许一轮；日志逐行缓冲供前端轮询
@@ -43,6 +44,26 @@ def get_report() -> dict:
     if not REPORT_PATH.exists():
         raise HTTPException(status_code=404, detail="还没有评估报告，先跑一轮 scripts.eval_rag")
     return json.loads(REPORT_PATH.read_text(encoding="utf-8"))
+
+
+@router.get("/history")
+def get_history(limit: int = Query(default=30, ge=1, le=100)) -> dict:
+    """历史轮次精简快照（JSONL 一行一轮），按时间升序返回最近 limit 轮。
+
+    历史档案由 scripts.eval_rag.write_report 每轮追加；当前报告本身不重复入列，
+    前端把它拼成最后一个点。没跑过评估时返回空列表而非 404（趋势卡显示引导文案）。
+    """
+    if not HISTORY_PATH.exists():
+        return {"rounds": []}
+    rounds: list[dict] = []
+    for line in HISTORY_PATH.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line:
+            try:
+                rounds.append(json.loads(line))
+            except json.JSONDecodeError:
+                logger.warning("历史快照跳过损坏行: %.80s", line)
+    return {"rounds": rounds[-limit:]}
 
 
 @router.get("/faith-cases")
