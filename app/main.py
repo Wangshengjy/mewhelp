@@ -34,6 +34,8 @@ _KB_PAGE_PATH = Path(__file__).resolve().parents[1] / "static" / "kb.html"
 _LOG_PATH = Path(__file__).resolve().parents[1] / "log" / "app.log"
 _TOPICS_PAGE_PATH = Path(__file__).resolve().parents[1] / "static" / "topics.html"
 _TOPIC_QUESTIONS_PAGE_PATH = Path(__file__).resolve().parents[1] / "static" / "topic-questions.html"
+# 页面每次按请求重读文件，浏览器不许拿缓存旧版——否则改完前端「看起来没生效」
+_NO_CACHE = {"Cache-Control": "no-cache"}
 
 
 def _setup_file_logging() -> None:
@@ -116,27 +118,27 @@ def create_app(
 
 async def chat_page() -> HTMLResponse:
     """Serve the single-file browser chat client."""
-    return HTMLResponse(content=_CHAT_PAGE_PATH.read_text(encoding="utf-8"))
+    return HTMLResponse(content=_CHAT_PAGE_PATH.read_text(encoding="utf-8"), headers=_NO_CACHE)
 
 
 async def kb_page() -> HTMLResponse:
     """Serve the ch03 knowledge-base console page."""
-    return HTMLResponse(content=_KB_PAGE_PATH.read_text(encoding="utf-8"))
+    return HTMLResponse(content=_KB_PAGE_PATH.read_text(encoding="utf-8"), headers=_NO_CACHE)
 
 
 async def rag_eval_page() -> HTMLResponse:
     """Serve the ch04 RAG evaluation console page."""
-    return HTMLResponse(content=_RAG_EVAL_PAGE_PATH.read_text(encoding="utf-8"))
+    return HTMLResponse(content=_RAG_EVAL_PAGE_PATH.read_text(encoding="utf-8"), headers=_NO_CACHE)
 
 
 async def topics_page() -> HTMLResponse:
     """ch10 · 主题分布页（17 类条形图，数据只读 /api/topics/distribution）。"""
-    return HTMLResponse(content=_TOPICS_PAGE_PATH.read_text(encoding="utf-8"))
+    return HTMLResponse(content=_TOPICS_PAGE_PATH.read_text(encoding="utf-8"), headers=_NO_CACHE)
 
 
 async def topic_questions_page() -> HTMLResponse:
     """ch10 · 类目问题列表页（数据只读 /api/topics/questions）。"""
-    return HTMLResponse(content=_TOPIC_QUESTIONS_PAGE_PATH.read_text(encoding="utf-8"))
+    return HTMLResponse(content=_TOPIC_QUESTIONS_PAGE_PATH.read_text(encoding="utf-8"), headers=_NO_CACHE)
 
 
 async def extract_after_sales(

@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REPORT_PATH = ROOT / "data" / "ch04" / "reports" / "rag_eval.json"
 HISTORY_PATH = ROOT / "data" / "ch04" / "reports" / "rag_eval_history.jsonl"
 PAGE_PATH = ROOT / "static" / "rag_eval.html"
+_NO_CACHE = {"Cache-Control": "no-cache"}  # 页面按请求重读，防浏览器缓存旧版
 
 # 就地重跑：单进程内只允许一轮；日志逐行缓冲供前端轮询
 _RERUN_LOCK = threading.Lock()
@@ -159,4 +160,4 @@ def rag_eval_page() -> "HTMLResponse":  # noqa: F821
     """Serve the /rag-eval console page (registered in main.py at /rag-eval)."""
     from fastapi.responses import HTMLResponse
 
-    return HTMLResponse(content=PAGE_PATH.read_text(encoding="utf-8"))
+    return HTMLResponse(content=PAGE_PATH.read_text(encoding="utf-8"), headers=_NO_CACHE)

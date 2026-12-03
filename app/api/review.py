@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 _PAGE_PATH = Path(__file__).resolve().parents[2] / "static" / "review.html"
+_NO_CACHE = {"Cache-Control": "no-cache"}  # 页面按请求重读，防浏览器缓存旧版
 PAGE_PATH = _PAGE_PATH
 
 
@@ -107,4 +108,4 @@ async def reject_review(request: Request, review_id: int, payload: ReviewActionR
 @router.get("/review", response_class=HTMLResponse, include_in_schema=False)
 async def review_page() -> HTMLResponse:
     """ch09 审核后台页(静态单文件)。"""
-    return HTMLResponse(content=_PAGE_PATH.read_text(encoding="utf-8"))
+    return HTMLResponse(content=_PAGE_PATH.read_text(encoding="utf-8"), headers=_NO_CACHE)
