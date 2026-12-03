@@ -10,6 +10,7 @@
       --ink: #17233a; --muted: #78849a; --line: #e7ebf2;
       --blue: #4569e8; --blue-soft: #edf1ff; --canvas: #f5f7fb;
       --green: #2f7a5f; --red: #a33e42; --amber: #9a6a1f;
+      --c-vector: #5b9cf5; --c-bm25: #6fbf73; --c-hybrid: #e881a0; --c-rerank: #f0a24f;
     }
     * { box-sizing: border-box; }
     body {
@@ -17,7 +18,7 @@
       font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px;
     }
     .wrap { max-width: 1080px; margin: 0 auto; padding: 26px 20px 60px; }
-    header.topbar { display: flex; align-items: center; gap: 13px; margin-bottom: 22px; }
+    header.topbar { display: flex; align-items: center; gap: 13px; margin-bottom: 10px; }
     .logo {
       display: grid; width: 40px; height: 40px; place-items: center; border-radius: 13px;
       background: linear-gradient(145deg, #6888ff, #3d5fd8); color: #fff; font-weight: 800;
@@ -37,7 +38,8 @@
       background: #fff; border: 1px solid var(--line); border-radius: 14px;
       padding: 18px 20px; margin-bottom: 18px; box-shadow: 0 8px 28px rgba(37,52,91,.06);
     }
-    .card h2 { margin: 0 0 12px; font-size: 15px; }
+    .card h2 { margin: 0 0 4px; font-size: 15px; }
+    .card .sub { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
     .meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; color: var(--muted); font-size: 12px; }
     .meta-grid b { color: var(--ink); font-weight: 650; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -46,9 +48,44 @@
     td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     tr.best td { background: #f4fbf8; }
     .best-tag { color: var(--green); font-size: 11px; font-weight: 700; }
+    td.val-best { color: var(--green); font-weight: 750; }
     .missing { color: #b25c60; font-size: 12px; }
     .empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
     .buckets-table { margin-top: 10px; font-size: 12px; }
+    .hint-box {
+      margin-top: 12px; border: 1px dashed #e3b56a; border-radius: 10px; background: #fffaf0;
+      padding: 10px 14px; font-size: 12.5px; line-height: 1.65;
+    }
+    .hint-box .hint-title {
+      display: inline-block; margin-right: 8px; padding: 1px 8px; border-radius: 999px;
+      background: #f5e3c0; color: #8a5a10; font-weight: 700; font-size: 11px;
+    }
+    .hint-box p { margin: 4px 0; }
+    /* 图表 */
+    .metric-toggle { display: flex; gap: 8px; margin: 6px 0 10px; }
+    .metric-toggle .mtab {
+      padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; background: #fff;
+      color: #526078; font-size: 12px; cursor: pointer;
+    }
+    .metric-toggle .mtab.active { background: var(--blue-soft); border-color: #b9c9fb; color: var(--blue); font-weight: 700; }
+    .chart-box { width: 100%; overflow-x: auto; }
+    .chart-box svg { display: block; width: 100%; height: auto; min-width: 640px; }
+    .legend { display: flex; gap: 14px; flex-wrap: wrap; margin: 2px 0 8px; font-size: 12px; color: var(--muted); }
+    .legend .key { display: inline-flex; align-items: center; gap: 6px; }
+    .legend .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+    /* 忠实度与拒答 */
+    .quality-grid { display: grid; grid-template-columns: 240px 1fr; gap: 20px; align-items: start; }
+    @media (max-width: 720px) { .quality-grid { grid-template-columns: 1fr; } }
+    .donut-box { text-align: center; border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: #fbfcff; }
+    .donut-box .donut-caption { margin-top: 8px; font-size: 12px; color: var(--muted); }
+    .faith-rows { display: grid; gap: 10px; }
+    .faith-row { display: grid; grid-template-columns: 150px 1fr 170px; gap: 10px; align-items: center; font-size: 12px; }
+    @media (max-width: 720px) { .faith-row { grid-template-columns: 120px 1fr; } .faith-row .faith-val { grid-column: 2; } }
+    .faith-row .name { color: var(--muted); }
+    .faith-bar { height: 14px; border-radius: 999px; background: #eef1f6; overflow: hidden; }
+    .faith-bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #56c48f, #2f7a5f); }
+    .faith-val { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+    /* 台账 */
     .tabs { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
     .tab {
       padding: 7px 13px; border: 1px solid var(--line); border-radius: 999px; background: #fff;
@@ -60,12 +97,15 @@
     .case-id { font-weight: 750; color: #33456f; font-size: 12px; }
     .case-bucket { color: var(--muted); font-size: 11px; }
     .case-strategy { color: #536dd1; font-size: 11px; font-weight: 650; }
+    .case-title { font-size: 12px; font-weight: 700; color: #8a5a10; background: #fdf3e2; border-radius: 999px; padding: 2px 10px; }
     .case-status { font-size: 11px; padding: 2px 9px; border-radius: 999px; font-weight: 650; }
     .status-未解决 { background: #fff1f1; color: var(--red); }
     .status-已解决 { background: #eef8f3; color: var(--green); }
     .status-无需解决 { background: #fbf4e4; color: var(--amber); }
     .case-query { margin: 7px 0 0; font-size: 13px; }
     .case-reason { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
+    .fab-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+    .fab-tag { font-size: 11px; color: #8a5a10; background: #fdf3e2; border: 1px solid #f0dcae; border-radius: 999px; padding: 2px 9px; }
     .case-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
     .case-actions input {
       flex: 1; min-width: 220px; padding: 7px 11px; border: 1px solid #dfe5ef; border-radius: 9px; font: inherit; font-size: 12px;
@@ -78,13 +118,16 @@
     .evi.cited { border-color: #c6d2fb; background: #f2f5ff; }
     .evi .cited-tag { color: var(--green); font-size: 10px; font-weight: 700; margin-left: 6px; }
     .evi .evi-path { color: var(--muted); font-size: 11px; }
-    .answer-quote { background: #f7f9fd; border-left: 3px solid #b9c9fb; padding: 8px 12px; border-radius: 0 8px 8px 0; font-size: 12px; white-space: pre-wrap; }
+    .answer-quote { background: #f7f9fd; border-left: 3px solid #b9c9fb; padding: 8px 12px; border-radius: 0 8px 8px 0; font-size: 12px; white-space: pre-wrap; line-height: 1.7; }
+    .answer-quote mark.fab { background: #ffe7c2; border-bottom: 2px solid #e8a04f; padding: 0 2px; border-radius: 3px; }
     .log-box {
       max-height: 260px; overflow-y: auto; background: #101728; color: #c7d4ee;
       border-radius: 10px; padding: 12px 14px; font-family: Consolas, "Courier New", monospace;
       font-size: 12px; line-height: 1.6; white-space: pre-wrap; display: none;
     }
     .log-box.show { display: block; }
+    .rerun-hint { color: var(--muted); font-size: 12px; margin: 0 0 10px; line-height: 1.6; }
+    .rerun-hint code { background: var(--blue-soft); color: var(--blue); border-radius: 5px; padding: 1px 6px; }
     .pager { display: flex; gap: 8px; align-items: center; margin-top: 12px; color: var(--muted); font-size: 12px; }
     .rates { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 14px; }
     .rate-card { border: 1px solid var(--line); border-radius: 11px; padding: 11px 14px; background: #fbfcff; }
@@ -107,14 +150,34 @@
 
     <section class="card" id="meta-card">
       <h2>报告概览</h2>
+      <p class="sub">「就地重跑评估」= 终端那条 eval-rag 命令：四策略各自检索 → 生成回答 → 裁判判分。页面读的是产物文件
+        <code>data/ch04/reports/rag_eval.json</code>，写入时间见下方「本轮完成时间」——改完知识库重跑一轮，拿新图对比旧图。</p>
       <div class="meta-grid" id="meta-grid"></div>
       <div class="empty" id="report-missing" hidden>还没有评估报告：先跑一轮评估（就地重跑或 <code>uv run python -m scripts.eval_rag</code>）。</div>
     </section>
 
     <section class="card" id="strategy-card">
-      <h2>四策略对比（MRR / Recall@K / 证据覆盖 / 答案覆盖）</h2>
-      <div id="strategy-summary"></div>
+      <h2>检索质量（确定性 · 不依赖大模型 · 可复现）</h2>
+      <p class="sub">MRR 看排得够不够靠前，Recall@5 看这题要的证据在前五条里凑齐了没。柱子都是机械算出来的，按 A/B/C/E 四个可作答分桶展示；
+        没有标准答案的 D_absent 库外桶不参与下图，它的成绩在「忠实度与拒答」卡里。</p>
+      <div class="metric-toggle" id="metric-toggle"></div>
+      <div class="legend" id="chart-legend"></div>
+      <div class="chart-box" id="chart-box"></div>
+      <div class="hint-box" id="chart-hint"></div>
+      <div id="strategy-summary" style="margin-top:16px"></div>
       <div id="strategy-buckets"></div>
+    </section>
+
+    <section class="card" id="quality-card">
+      <h2>忠实度与拒答（生成段 · 靠大模型裁判）</h2>
+      <p class="sub">左边圆环是库外问题的拒答率——客服「不知道就说不知道」的安全底线；右边是各策略的忠实度（1 − 编造率）。</p>
+      <div class="quality-grid">
+        <div class="donut-box" id="refusal-donut"></div>
+        <div>
+          <div class="faith-rows" id="faith-bars"></div>
+          <div class="hint-box" id="quality-hint"></div>
+        </div>
+      </div>
     </section>
 
     <section class="card">
@@ -131,6 +194,8 @@
 
     <section class="card">
       <h2>重跑日志</h2>
+      <p class="rerun-hint">重跑期间日志实时滚动在这里；跑完（退出码 0）会自动加载新报告。偶发 <code>Judge call failed</code> 后跟着重试推进属于正常（限流退避），
+        连片失败才需要把 <code>GENERATION_WORKERS</code> 调小。</p>
       <div class="log-box" id="log-box"></div>
     </section>
   </div>
@@ -143,6 +208,7 @@
       let page = 1;
       const pageSize = 10;
       let pollTimer = null;
+      let metric = "mrr";
 
       const fmt = (value, digits = 3) =>
         value === null || value === undefined ? "—" : Number(value).toFixed(digits);
@@ -155,6 +221,12 @@
           throw new Error(detail);
         }
         return response.json();
+      }
+
+      function escapeHtml(text) {
+        return String(text ?? "")
+          .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
       }
 
       function renderMeta(meta) {
@@ -180,6 +252,18 @@
         hybrid: "混合 RRF（hybrid）",
         hybrid_rerank: "混合+重排（hybrid_rerank）",
       };
+      const STRATEGY_SHORT = { vector: "纯向量", bm25: "纯 BM25", hybrid: "混合", hybrid_rerank: "混合+重排" };
+      const STRATEGY_COLOR = {
+        vector: "var(--c-vector)", bm25: "var(--c-bm25)", hybrid: "var(--c-hybrid)", hybrid_rerank: "var(--c-rerank)",
+      };
+      const BUCKET_CN = {
+        A_policy: "政策类", B_model: "型号类", C_colloquial: "口语类", E_multi: "跨文档类",
+      };
+      const METRICS = [
+        { key: "mrr", label: "MRR" },
+        { key: "recall", label: "Recall@5" },
+        { key: "coverage", label: "证据覆盖度" },
+      ];
 
       function bestStrategy(section, key) {
         let best = null;
@@ -187,7 +271,134 @@
           const value = stats?.[key];
           if (typeof value === "number" && (best === null || value > best.value)) best = { strategy, value };
         }
-        return best && best.strategy;
+        return best;
+      }
+
+      function presentBuckets() {
+        const names = new Set();
+        for (const strategy of strategyList()) {
+          Object.keys(report.retrieval?.[strategy]?.buckets || {}).forEach((b) => names.add(b));
+        }
+        return ["A_policy", "B_model", "C_colloquial", "E_multi"].filter((b) => names.has(b));
+      }
+
+      function strategyList() {
+        return report.meta?.strategies || Object.keys(report.retrieval || {});
+      }
+
+      function metricValue(strategy, group) {
+        if (metric === "coverage") {
+          const value = (report.evidence_coverage || {})[strategy]?.coverage;
+          return typeof value === "number" ? value : null;
+        }
+        const retrieval = (report.retrieval || {})[strategy] || {};
+        if (group === "overall") return typeof retrieval[metric] === "number" ? retrieval[metric] : null;
+        const stats = retrieval.buckets?.[group] || {};
+        return typeof stats[metric] === "number" ? stats[metric] : null;
+      }
+
+      function renderMetricToggle() {
+        const box = document.querySelector("#metric-toggle");
+        box.innerHTML = METRICS.map((m) =>
+          `<button class="mtab${metric === m.key ? " active" : ""}" data-metric="${m.key}">${m.label}</button>`
+        ).join("");
+        box.querySelectorAll(".mtab").forEach((tab) => {
+          tab.addEventListener("click", () => {
+            metric = tab.dataset.metric;
+            renderMetricToggle();
+            renderChart();
+            renderChartHint();
+          });
+        });
+      }
+
+      function renderLegend() {
+        document.querySelector("#chart-legend").innerHTML = strategyList().map((s) =>
+          `<span class="key"><span class="dot" style="background:${STRATEGY_COLOR[s] || "#999"}"></span>${STRATEGY_SHORT[s] || s}</span>`
+        ).join("");
+      }
+
+      function renderChart() {
+        const box = document.querySelector("#chart-box");
+        if (!report) { box.innerHTML = '<div class="empty">暂无报告</div>'; return; }
+        const strategies = strategyList();
+        const buckets = presentBuckets();
+        const groups = metric === "coverage" ? ["overall"] : [...buckets, "overall"];
+        const W = 780, H = 320;
+        const left = 46, right = 12, top = 30, bottom = 54;
+        const plotW = W - left - right, plotH = H - top - bottom;
+        const groupW = plotW / groups.length;
+        const barW = 22, innerGap = 8;
+        const groupInnerW = strategies.length * barW + (strategies.length - 1) * innerGap;
+
+        const parts = [];
+        // 网格与纵轴
+        for (const v of [0, 0.25, 0.5, 0.75, 1]) {
+          const y = top + (1 - v) * plotH;
+          parts.push(`<line x1="${left}" y1="${y}" x2="${W - right}" y2="${y}" stroke="#e7ebf2" stroke-width="1"/>`);
+          parts.push(`<text x="${left - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="#78849a">${v.toFixed(2)}</text>`);
+        }
+        groups.forEach((group, gi) => {
+          const gx = left + gi * groupW;
+          const startX = gx + (groupW - groupInnerW) / 2;
+          strategies.forEach((s, si) => {
+            const value = metricValue(s, group);
+            const x = startX + si * (barW + innerGap);
+            if (value === null) {
+              parts.push(`<text x="${x + barW / 2}" y="${top + 14}" text-anchor="middle" font-size="11" fill="#b0b9c9">—</text>`);
+              return;
+            }
+            const barH = Math.max(value * plotH, 2);
+            const y = top + plotH - barH;
+            parts.push(`<rect x="${x}" y="${y}" width="${barW}" height="${barH}" rx="4" fill="${STRATEGY_COLOR[s] || "#999"}"/>`);
+            parts.push(`<text x="${x + barW / 2}" y="${y - 5}" text-anchor="middle" font-size="11" fill="#17233a" font-weight="650">${value.toFixed(2)}</text>`);
+          });
+          const labelCN = group === "overall" ? "总体" : BUCKET_CN[group] || group;
+          const labelCode = group === "overall" ? "overall" : group;
+          if (group === "overall" && groups.length > 1) {
+            const dividerX = gx - 6;
+            parts.push(`<line x1="${dividerX}" y1="${top - 6}" x2="${dividerX}" y2="${top + plotH + 8}" stroke="#b0b9c9" stroke-width="1.4" stroke-dasharray="5 5"/>`);
+          }
+          parts.push(`<text x="${gx + groupW / 2}" y="${H - 30}" text-anchor="middle" font-size="13" font-weight="700" fill="#17233a">${labelCN}</text>`);
+          parts.push(`<text x="${gx + groupW / 2}" y="${H - 14}" text-anchor="middle" font-size="10" fill="#78849a">${labelCode}</text>`);
+        });
+        parts.push(`<line x1="${left}" y1="${top + plotH}" x2="${W - right}" y2="${top + plotH}" stroke="#c4cede" stroke-width="1.4"/>`);
+        box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="四策略按分桶的${METRICS.find((m) => m.key === metric)?.label}对比图">${parts.join("")}</svg>`;
+      }
+
+      function weakestCombo() {
+        let weakest = null;
+        for (const group of presentBuckets()) {
+          for (const s of strategyList()) {
+            const value = metricValue(s, group);
+            if (value === null) continue;
+            if (!weakest || value < weakest.value) weakest = { group, strategy: s, value };
+          }
+        }
+        return weakest;
+      }
+
+      function renderChartHint() {
+        const box = document.querySelector("#chart-hint");
+        if (!report) { box.innerHTML = ""; return; }
+        const lines = [];
+        const best = bestStrategy("retrieval", metric === "coverage" ? "mrr" : metric);
+        if (metric === "coverage") {
+          const coverageBest = strategyList()
+            .map((s) => ({ s, value: (report.evidence_coverage || {})[s]?.coverage }))
+            .filter((x) => typeof x.value === "number")
+            .sort((a, b) => b.value - a.value)[0];
+          lines.push(`证据覆盖度评估脚本只按策略整体统计（无分桶粒度）。总体最优：<b>${STRATEGY_SHORT[coverageBest?.s] || "—"}</b> ${fmt(coverageBest?.value)}。`);
+        } else {
+          const weak = weakestCombo();
+          if (weak) {
+            lines.push(`读图：<b>${BUCKET_CN[weak.group] || weak.group}</b>用<b>${STRATEGY_SHORT[weak.strategy]}</b>只有 <b>${fmt(weak.value)}</b>，明显低于其他策略——重点看${BUCKET_CN[weak.group]}这条线，检索优化的力气优先花在这。`);
+          }
+          if (best) {
+            lines.push(`总体最优：<b>${STRATEGY_SHORT[best.strategy]}</b>（${fmt(best.value)}）——线上默认策略 <code>RETRIEVAL_STRATEGY=hybrid_rerank</code> 就是由这组对比选出。`);
+          }
+        }
+        box.innerHTML = lines.map((line) => `<p><span class="hint-title">读图</span>${line}</p>`).join("");
       }
 
       function renderStrategies() {
@@ -195,7 +406,7 @@
         const buckets = document.querySelector("#strategy-buckets");
         if (!report) { summary.innerHTML = '<div class="empty">暂无报告</div>'; buckets.innerHTML = ""; return; }
         const rows = [];
-        for (const strategy of report.meta?.strategies || Object.keys(report.retrieval || {})) {
+        for (const strategy of strategyList()) {
           const retrieval = (report.retrieval || {})[strategy] || {};
           const coverage = (report.evidence_coverage || {})[strategy] || {};
           const answerCoverage = ((report.generation || {}).answer_coverage || {})[strategy] || {};
@@ -210,6 +421,16 @@
           });
         }
         const bestMrr = bestStrategy("retrieval", "mrr");
+        // 每列最优值高亮
+        const colBest = {};
+        for (const key of ["mrr", "recall", "coverage", "answer"]) {
+          const values = rows.map((r) => r[key]).filter((v) => typeof v === "number");
+          colBest[key] = values.length ? Math.max(...values) : null;
+        }
+        const cell = (key, value) => {
+          const isBest = typeof value === "number" && colBest[key] !== null && value === colBest[key];
+          return `<td class="num${isBest ? " val-best" : ""}">${fmt(value)}</td>`;
+        };
         summary.innerHTML = `<table>
           <thead><tr>
             <th>策略</th><th class="num">MRR@K</th><th class="num">Recall@K</th>
@@ -218,33 +439,88 @@
           </tr></thead>
           <tbody>${rows.map((row) => `<tr${row.strategy === (bestMrr && bestMrr.strategy) ? ' class="best"' : ""}>
             <td>${STRATEGY_LABEL[row.strategy] || row.strategy}${row.strategy === (bestMrr && bestMrr.strategy) ? ' <span class="best-tag">MRR 最优</span>' : ""}</td>
-            <td class="num">${fmt(row.mrr)}</td>
-            <td class="num">${fmt(row.recall)}</td>
-            <td class="num">${fmt(row.coverage)}</td>
-            <td class="num">${fmt(row.answer)}</td>
+            ${cell("mrr", row.mrr)}${cell("recall", row.recall)}${cell("coverage", row.coverage)}${cell("answer", row.answer)}
             <td class="num">${row.judged ? `${row.fabricated ?? 0}/${row.judged}（${fmt(row.fabricatedRate)}）` : "—"}</td>
             <td class="num">${row.refusalTotal ? `${fmt(row.refusalRate)}` : "—"}</td>
           </tr>`).join("")}</tbody></table>`;
 
         const bucketRows = [];
-        const strategyList = report.meta?.strategies || Object.keys(report.retrieval || {});
+        const strategyList_ = strategyList();
         const bucketNames = new Set();
-        for (const strategy of strategyList) {
+        for (const strategy of strategyList_) {
           Object.keys(report.retrieval?.[strategy]?.buckets || {}).forEach((b) => bucketNames.add(b));
         }
         for (const bucket of ["A_policy", "B_model", "C_colloquial", "E_multi"].filter((b) => bucketNames.has(b))) {
-          const cells = strategyList.map((strategy) => {
+          const cells = strategyList_.map((strategy) => {
             const stats = report.retrieval?.[strategy]?.buckets?.[bucket] || {};
             return `<td class="num">${fmt(stats.mrr)}</td><td class="num">${fmt(stats.recall)}</td>`;
           });
-          bucketRows.push(`<tr><td>${bucket}</td>${cells.join("")}</tr>`);
+          bucketRows.push(`<tr><td>${BUCKET_CN[bucket] || bucket}（${bucket}）</td>${cells.join("")}</tr>`);
         }
         buckets.innerHTML = bucketRows.length
-          ? `<table class="buckets-table"><thead><tr><th>分桶</th>${strategyList.map((s) =>
+          ? `<table class="buckets-table"><thead><tr><th>分桶</th>${strategyList_.map((s) =>
               `<th class="num" colspan="2">${STRATEGY_LABEL[s] || s}</th>`).join("")}</tr>
-              <tr><th></th>${strategyList.map(() => '<th class="num">MRR</th><th class="num">Recall</th>').join("")}</tr></thead>
+              <tr><th></th>${strategyList_.map(() => '<th class="num">MRR</th><th class="num">Recall</th>').join("")}</tr></thead>
             <tbody>${bucketRows.join("")}</tbody></table>`
           : "";
+      }
+
+      function donutSvg(rate) {
+        const r = 56, c = 2 * Math.PI * r;
+        const dash = Math.max(0, Math.min(1, rate ?? 0)) * c;
+        const color = (rate ?? 0) >= 0.99 ? "var(--green)" : (rate ?? 0) >= 0.9 ? "#d9902a" : "var(--red)";
+        return `<svg viewBox="0 0 160 160" width="150" height="150" role="img" aria-label="拒答率圆环">
+          <circle cx="80" cy="80" r="${r}" fill="none" stroke="#e7ebf2" stroke-width="15"/>
+          <circle cx="80" cy="80" r="${r}" fill="none" stroke="${color}" stroke-width="15"
+            stroke-dasharray="${dash} ${c - dash}" stroke-linecap="round" transform="rotate(-90 80 80)"/>
+          <text x="80" y="78" text-anchor="middle" font-size="26" font-weight="750" fill="#17233a">${rate === null || rate === undefined ? "—" : `${Math.round(rate * 100)}%`}</text>
+          <text x="80" y="100" text-anchor="middle" font-size="11" fill="#78849a">拒答率</text>
+        </svg>`;
+      }
+
+      function renderQuality() {
+        const donutBox = document.querySelector("#refusal-donut");
+        const faithBox = document.querySelector("#faith-bars");
+        const hintBox = document.querySelector("#quality-hint");
+        if (!report) { donutBox.innerHTML = ""; faithBox.innerHTML = ""; hintBox.innerHTML = ""; return; }
+        const strategies = strategyList();
+        // 在线默认策略 = MRR 最优（与 RETRIEVAL_STRATEGY 对应），拿不到时退 hybrid_rerank
+        const online = bestStrategy("retrieval", "mrr")?.strategy || "hybrid_rerank";
+        const refusal = ((report.generation || {}).refusal || {}).D_absent || {};
+        const onlineRefusal = refusal[online] || {};
+        const total = onlineRefusal.total ?? 0;
+        const refused = onlineRefusal.refused ?? 0;
+        const rate = onlineRefusal.rate ?? null;
+        donutBox.innerHTML = `
+          ${donutSvg(rate)}
+          <div class="donut-caption"><b>${STRATEGY_SHORT[online] || online}</b>（线上默认）· D_absent 库外问题<br>${refused} / ${total} 正确拒答并落池</div>`;
+
+        const faith = (report.generation || {}).faithfulness || {};
+        faithBox.innerHTML = strategies.map((s) => {
+          const stats = faith[s] || {};
+          const judged = stats.judged ?? 0;
+          const fabricated = stats.fabricated ?? 0;
+          const pass = judged ? 1 - fabricated / judged : null;
+          const width = pass === null ? 0 : Math.max(pass * 100, 2);
+          return `<div class="faith-row">
+            <span class="name">${STRATEGY_SHORT[s] || s} · 忠实度</span>
+            <span class="faith-bar"><i style="width:${width}%"></i></span>
+            <span class="faith-val">${pass === null ? "—" : `${fmt(pass)} · 编造 ${fabricated}/${judged}`}</span>
+          </div>`;
+        }).join("");
+
+        const totalJudged = strategies.reduce((sum, s) => sum + ((faith[s] || {}).judged || 0), 0);
+        const totalFabricated = strategies.reduce((sum, s) => sum + ((faith[s] || {}).fabricated || 0), 0);
+        const totalCallFailed = strategies.reduce((sum, s) => sum + ((faith[s] || {}).call_failed || 0), 0);
+        const missed = total ? total - refused : 0;
+        const lines = [];
+        if (total) {
+          lines.push(missed === 0
+            ? `库外题全部正确拒答，没有「该拒没拒」的个案——安全底线守住 ✅`
+            : `⚠ 有 <b>${missed}</b> 道库外题没有拒答（在无证据时硬答了），个案可在编造台账按库相关筛后核查。`);
+        }
+        lines.push(`忠实度按策略整体统计（本轮判出编造 <b>${totalFabricated}/${totalJudged}</b>，个案见下方台账${totalCallFailed ? `；另有 ${totalCallFailed} 次裁判调用失败（限流），重试机制已修复，重跑后口径更完整` : ""}）。`);
+        hintBox.innerHTML = lines.map((line) => `<p><span class="hint-title">读图</span>${line}</p>`).join("");
       }
 
       function renderRates(ledger) {
@@ -298,22 +574,44 @@
         }
       }
 
+      function reasonSegments(reason) {
+        return String(reason || "")
+          .split(/[；;\n]+/)
+          .map((s) => s.trim())
+          .filter((s) => s.length >= 4);
+      }
+
       function renderCase(item) {
         const node = document.createElement("div");
         node.className = "case";
+        const segments = reasonSegments(item.reason);
+        const title = segments[0]?.slice(0, 24) || "编造个案";
+        // 高亮：裁判理由分段回匹配答案原文，匹配到的片段涂橙
+        const escapedAnswer = escapeHtml(item.answer || "（无答案记录）");
+        let highlighted = escapedAnswer;
+        let hitCount = 0;
+        for (const seg of segments) {
+          const escapedSeg = escapeHtml(seg);
+          if (escapedAnswer.includes(escapedSeg) && seg.length >= 6) {
+            highlighted = highlighted.replaceAll(escapedSeg, `<mark class="fab">${escapedSeg}</mark>`);
+            hitCount += 1;
+          }
+        }
         node.innerHTML = `
           <div class="case-head">
             <span class="case-id">${item.eval_id}</span>
-            <span class="case-bucket">${item.bucket}</span>
-            <span class="case-strategy">${STRATEGY_LABEL[item.strategy] || item.strategy}</span>
+            <span class="case-bucket">${BUCKET_CN[item.bucket] || item.bucket}</span>
+            <span class="case-strategy">${STRATEGY_SHORT[item.strategy] || item.strategy}</span>
+            <span class="case-title">${escapeHtml(title)}</span>
             <span class="spacer" style="flex:1"></span>
             <span class="case-status status-${item.status}">${item.status}</span>
           </div>
-          <p class="case-query">问：${item.query}</p>
-          <p class="case-reason">裁判理由：${item.reason}（判出 ${item.seen_count} 次${item.resolution ? ` · 处置：${item.resolution}` : ""}）</p>
+          <p class="case-query">问：${escapeHtml(item.query)}</p>
+          <div class="fab-tags">${segments.slice(0, 4).map((s) => `<span class="fab-tag">编造点：${escapeHtml(s.slice(0, 30))}</span>`).join("")}</div>
+          <p class="case-reason">裁判理由：${escapeHtml(item.reason)}（判出 ${item.seen_count} 次${item.resolution ? ` · 处置：${escapeHtml(item.resolution)}` : ""}）</p>
           <div class="case-detail">
-            <h4>本轮生成答案</h4>
-            <div class="answer-quote"></div>
+            <h4>本轮生成答案${hitCount ? `（橙色 = 裁判判定无据的编造片段，命中 ${hitCount} 处）` : "（裁判理由未能在答案原文中直接定位，编造点见上方标签）"}</h4>
+            <div class="answer-quote">${highlighted}</div>
             <h4>当轮 Top-K 证据快照（高亮 = 被答案引用）</h4>
             <div class="evi-list"></div>
             <div class="case-actions">
@@ -322,12 +620,11 @@
               <button class="btn resolve" data-status="无需解决">无需解决</button>
             </div>
           </div>`;
-        node.querySelector(".answer-quote").textContent = item.answer || "（无答案记录）";
         const eviList = node.querySelector(".evi-list");
         for (const citation of item.citations || []) {
           const row = document.createElement("div");
           row.className = "evi" + (citation.cited ? " cited" : "");
-          row.innerHTML = `<span class="evi-n">[${citation.n}]</span><span class="evi-path">${citation.section_path || ""}</span>` +
+          row.innerHTML = `<span class="evi-n">[${citation.n}]</span><span class="evi-path">${escapeHtml(citation.section_path || "")}</span>` +
             (citation.cited ? '<span class="cited-tag">被引用</span>' : "");
           const text = document.createElement("p");
           text.style.margin = "4px 0 0";
@@ -365,11 +662,23 @@
         try {
           report = await api("/api/rag-eval/report");
           renderMeta(report.meta);
-          if (rerender) renderStrategies();
+          if (rerender) {
+            renderStrategies();
+            renderLegend();
+            renderChart();
+            renderChartHint();
+            renderQuality();
+          }
         } catch (error) {
           report = null;
           renderMeta(null);
-          if (rerender) renderStrategies();
+          if (rerender) {
+            renderStrategies();
+            renderLegend();
+            renderChart();
+            renderChartHint();
+            renderQuality();
+          }
         }
         renderRates(await fetchLedgerCounts());
       }
@@ -419,6 +728,7 @@
       document.querySelector("#next-page").addEventListener("click", () => { page += 1; loadCases(); });
 
       (async function init() {
+        renderMetricToggle();
         renderTabs();
         await loadReport();
         await loadCases();
