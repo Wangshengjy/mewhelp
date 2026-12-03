@@ -85,7 +85,7 @@ def _ledger_diagnosis(pending: int, done: int, milvus: int | None, note: str | N
     if pending > 0:
         items.append(
             f"有 {pending} 条块待向量化（录入时没勾『顺手向量化』，或修块/审核产生了新块）→ "
-            "解决：跑 python -m scripts.kb_vectorize 补嵌"
+            "解决：点上方「补嵌待向量化」按钮（或跑 python -m scripts.kb_vectorize）补嵌"
         )
     if done > milvus:
         items.append(
@@ -147,6 +147,17 @@ def kb_repatch(request: Request) -> dict:
         logger.warning("kb repatch failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=503, detail=f"修块失败：{type(exc).__name__}") from exc
     return result
+
+
+@router.post("/vectorize")
+def kb_vectorize(request: Request) -> dict:
+    """补嵌 pending 块到 Milvus（kb.html「补嵌待向量化」按钮，等价 kb_vectorize 脚本）。"""
+    session_factory: Callable[[], Session] = request.app.state.session_factory
+    try:
+        return kb_pipeline.vectorize_pending(session_factory, _settings(request))
+    except Exception as exc:
+        logger.warning("kb vectorize failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail=f"向量化失败：{type(exc).__name__}") from exc
 
 
 @router.get("/staging")

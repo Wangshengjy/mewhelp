@@ -234,7 +234,11 @@
       </div>
       <p class="meta" id="stats-note" style="margin:4px 0"></p>
       <div id="stats-diagnosis"></div>
-      <div class="row"><button class="btn ghost small" id="btn-stats">刷新账本</button></div>
+      <p class="msg" id="vectorize-msg"></p>
+      <div class="row">
+        <button class="btn ghost small" id="btn-stats">刷新账本</button>
+        <button class="btn small" id="btn-vectorize" title="把 pending 块嵌入 Milvus（等价 python -m scripts.kb_vectorize，会调用嵌入接口产生少量费用）">补嵌待向量化</button>
+      </div>
     </section>
 
     <section class="card">
@@ -356,6 +360,20 @@
         .map((line) => `<p class="meta" style="margin:2px 0">· ${line}</p>`).join('');
     } catch (err) { setMsg('entry-msg', 'err', '账本加载失败：' + err.message); }
   }
+
+  // 补嵌 pending 块到 Milvus（页内等价 kb_vectorize 脚本）；完成后刷新账本
+  $('btn-vectorize').addEventListener('click', async (event) => {
+    const button = event.target;
+    button.disabled = true;
+    setMsg('vectorize-msg', 'info', '正在嵌入 pending 块并写入 Milvus，请稍候…');
+    try {
+      const data = await api('/api/kb/vectorize', { method: 'POST' });
+      setMsg('vectorize-msg', data.ok ? 'ok' : 'err', data.message || (data.ok ? '向量化完成' : '向量化未执行'));
+      refreshStats();
+    } catch (err) {
+      setMsg('vectorize-msg', 'err', err.status === 503 ? '向量化失败：Milvus 或嵌入接口异常（' + err.message + '）' : '向量化失败：' + err.message);
+    } finally { button.disabled = false; }
+  });
 
   let _docs = [];
   $('btn-materials').addEventListener('click', async () => {

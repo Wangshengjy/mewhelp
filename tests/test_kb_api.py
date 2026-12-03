@@ -385,7 +385,7 @@ def test_stats_reports_ledger_with_milvus_count(test_app, client, monkeypatch):
         "note": None,
         "diagnosis": [
             "有 2 条块待向量化（录入时没勾『顺手向量化』，或修块/审核产生了新块）→ "
-            "解决：跑 python -m scripts.kb_vectorize 补嵌",
+            "解决：点上方「补嵌待向量化」按钮（或跑 python -m scripts.kb_vectorize）补嵌",
             "Milvus 比账本多 7 条（幽灵向量，多为重建后残留）→ "
             "解决：drop knowledge 集合后跑 kb_build --reset + kb_vectorize 全量重建",
         ],
